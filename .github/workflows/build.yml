@@ -24,12 +24,12 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v3
 
-    # Automatically generates gradlew if the repository only contains project files
+    # Generates Gradle 8.7 wrapper matching AGP 8.4 if gradlew is not checked into git
     - name: Ensure Gradle Wrapper Exists
       run: |
         if [ ! -f "gradlew" ]; then
-          echo "gradlew not found. Generating wrapper..."
-          gradle wrapper
+          echo "gradlew not found. Generating Gradle 8.7 wrapper..."
+          gradle wrapper --gradle-version 8.7 --distribution-type bin
         fi
         chmod +x gradlew
 
