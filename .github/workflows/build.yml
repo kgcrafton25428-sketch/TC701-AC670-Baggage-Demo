@@ -24,8 +24,14 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v3
 
-    - name: Make Gradle Wrapper Executable
-      run: chmod +x gradlew || true
+    # Automatically generates gradlew if the repository only contains project files
+    - name: Ensure Gradle Wrapper Exists
+      run: |
+        if [ ! -f "gradlew" ]; then
+          echo "gradlew not found. Generating wrapper..."
+          gradle wrapper
+        fi
+        chmod +x gradlew
 
     - name: Build Debug APK
       run: ./gradlew assembleDebug --stacktrace
