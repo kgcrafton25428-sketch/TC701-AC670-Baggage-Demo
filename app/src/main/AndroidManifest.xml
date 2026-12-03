@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.zebra.baggagedemo">
+
+    <!-- 
+      CRITICAL FOR ANDROID 11+ / ANDROID 15 (TC701):
+      Allows the application to interact with DataWedge's ContentProvider
+      to fetch captured high-resolution image blobs across processes.
+    -->
+    <queries>
+        <package android:name="com.symbol.datawedge" />
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.BaggageDemo">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

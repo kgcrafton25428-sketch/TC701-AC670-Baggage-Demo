@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">AC670 Baggage Demo</string>
+    <string name="scan_instructions">Press TC701 trigger: aim green aimer at baggage tag, then capture baggage photo</string>
+    <string name="barcode_waiting">Bag Tag: Waiting for scan…</string>
+    <string name="trigger_soft_scan">Trigger Scan</string>
+    <string name="save_bag_photo">Save Bag Photo</string>
+    <string name="photo_saved_success">Saved to Pictures/BaggageScans/</string>
+</resources>
