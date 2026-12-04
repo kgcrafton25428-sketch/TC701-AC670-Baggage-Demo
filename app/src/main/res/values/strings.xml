@@ -1,11 +1,18 @@
 <resources>
     <string name="app_name">AC670 Baggage Demo</string>
-    <string name="scan_instructions">Press trigger: aim green aimer at baggage tag to scan and capture baggage photo</string>
+    <string name="scan_instructions">Press TC701 trigger: Scan and Snap reads baggage tag and captures photo simultaneously</string>
     <string name="barcode_waiting">Waiting for scan…</string>
     <string name="label_barcode_data">Data:</string>
     <string name="label_symbology">Symbology:</string>
     <string name="label_length">Length:</string>
     <string name="trigger_soft_scan">Trigger Scan &amp; Snap</string>
-    <string name="save_bag_photo">Save Photo</string>
+    <string name="save_bag_photo">Save Bag Photo</string>
     <string name="photo_saved_success">Saved to Pictures/BaggageScans/</string>
+
+    <!-- Hardware Compatibility Strings -->
+    <string name="hw_warning_title">Unsupported Hardware</string>
+    <string name="hw_warning_banner">⚠️ Unsupported Device: Zebra AC670 Scan Engine Not Detected</string>
+    <string name="hw_warning_message">This application requires the Zebra AC670 color scan engine to support Scan and Snap dual capture.\n\nDetected device: %1$s\nDetected scan engine: %2$s\n\nThis device does not support the required color imaging scan engine and will not function properly.</string>
+    <string name="btn_exit">Exit Application</string>
+    <string name="btn_proceed_anyway">Proceed Anyway (not recommended!)</string>
 </resources>
