@@ -1,10 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:padding="16dp"
     android:background="@color/bg_light">
+
+    <!-- Hardware Compatibility Warning Banner (Shown if AC670 is not present) -->
+    <TextView
+        android:id="@+id/tvHardwareWarningBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/hw_warning_banner"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:textColor="@color/warning_red"
+        android:background="@color/warning_red_bg"
+        android:padding="8dp"
+        android:layout_marginBottom="8dp"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/tvInstructions"
@@ -111,26 +126,33 @@
         android:scaleType="fitCenter"
         android:contentDescription="Captured Baggage Image" />
 
+    <!-- Action Buttons with Material Icons -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSoftScan"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_marginEnd="8dp"
-            android:text="@string/trigger_soft_scan" />
+            android:text="@string/trigger_soft_scan"
+            app:icon="@drawable/ic_barcode_scan"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSaveImage"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/save_bag_photo"
-            android:enabled="false" />
+            android:enabled="false"
+            app:icon="@drawable/ic_save"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp" />
     </LinearLayout>
 
 </LinearLayout>
