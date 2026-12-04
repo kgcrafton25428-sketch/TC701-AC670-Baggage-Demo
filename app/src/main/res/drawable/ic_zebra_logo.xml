@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- Stylized Zebra Head Silhouette & Stripes -->
+    <!-- Ear and Crest -->
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M38,12 L50,12 L44,24 L34,22 Z" />
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M48,22 L62,18 L54,32 L42,30 Z" />
+    <!-- Mane and Neck Stripes -->
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M56,31 L74,26 L66,42 L50,39 Z" />
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M64,41 L84,36 L76,54 L58,49 Z" />
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M72,53 L92,48 L84,68 L66,61 Z" />
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M80,67 L96,62 L90,82 L74,75 Z" />
+    <!-- Facial Stripes & Muzzle -->
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M26,32 L36,30 L46,48 L32,54 Z" />
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M22,46 L30,44 L40,64 L28,68 Z" />
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M14,60 L24,58 L32,76 L20,80 Z" />
+    <path
+        android:fillColor="@color/black"
+        android:pathData="M8,74 L18,72 L22,86 L10,88 Z" />
+</vector>
