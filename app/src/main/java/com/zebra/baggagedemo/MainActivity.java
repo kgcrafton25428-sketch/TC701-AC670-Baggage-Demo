@@ -78,6 +78,13 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        // Display Zebra head logo in the Action Bar before the app title
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setDisplayShowHomeEnabled(true);
+            getSupportActionBar().setLogo(R.drawable.ic_zebra_logo);
+            getSupportActionBar().setDisplayUseLogoEnabled(true);
+        }
+
         tvHardwareWarningBanner = findViewById(R.id.tvHardwareWarningBanner);
         tvBarcodeData = findViewById(R.id.tvBarcodeData);
         tvBarcodeSymbology = findViewById(R.id.tvBarcodeSymbology);
@@ -727,6 +734,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
 
 
