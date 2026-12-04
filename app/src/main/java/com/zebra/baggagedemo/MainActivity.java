@@ -152,13 +152,28 @@ public class MainActivity extends AppCompatActivity {
         moduleContainerDecoderModule.putString("session_timeout", "16000");
         moduleContainerDecoderModule.putString("illumination", "torch");
         moduleContainerDecoderModule.putString("decode_and_highlight_barcodes", "3"); // 3 = Decode and Highlight
+
+        // Enable Interleaved 2 of 5 in Workflow module params
+        moduleContainerDecoderModule.putString("decoder_i2of5", "true");
+        moduleContainerDecoderModule.putString("decoder_i2of5_length1", "10");
+        moduleContainerDecoderModule.putString("decoder_i2of5_length2", "10");
+        moduleContainerDecoderModule.putString("decoder_i2of5_check_digit", "0");
+        
         paramSetContainerDecoderModule.putBundle("module_params", moduleContainerDecoderModule);
+
+        // Data Processor Module (Enforces barcode decode requirement for color image capture)
+        // Parameter: "barcode_decode_options" -> "1" (Optional), "2" (Mandatory)
+        Bundle paramSetDataProcessorModule = new Bundle();
+        paramSetDataProcessorModule.putString("module", "DataProcessorModule");
+        Bundle moduleParamsDataProcessor = new Bundle();
+        moduleParamsDataProcessor.putString("barcode_decode_options", "2"); // 2 = Mandatory decode required
+        paramSetDataProcessorModule.putBundle("module_params", moduleParamsDataProcessor);    
 
         // Feedback Module
         Bundle paramSetFeedbackModule = new Bundle();
         paramSetFeedbackModule.putString("module", "FeedbackModule");
         Bundle moduleParamsFeedback = new Bundle();
-        moduleParamsFeedback.putString("decode_haptic_feedback", "false");
+        moduleParamsFeedback.putString("decode_haptic_feedback", "true");
         moduleParamsFeedback.putString("decode_audio_feedback_uri", "None");
         moduleParamsFeedback.putString("volume_slider_type", "0"); // 0 = Ringer
         moduleParamsFeedback.putString("decoding_led_feedback", "true");
