@@ -13,6 +13,7 @@ import android.graphics.ImageFormat;
 import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.YuvImage;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,6 +28,8 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
+import androidx.appcompat.content.res.AppCompatResources;
 
 import com.google.android.material.button.MaterialButton;
 
@@ -75,13 +78,18 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Enable vector drawable support across all API levels
+        AppCompatDelegate.setCompatVectorFromResourcesEnabled(true);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // Display Zebra head logo in the Action Bar before the app title
+        // Display Zebra head logo safely in the Action Bar using AppCompatResources
         if (getSupportActionBar() != null) {
             getSupportActionBar().setDisplayShowHomeEnabled(true);
-            getSupportActionBar().setLogo(R.drawable.ic_zebra_logo);
+            Drawable logoDrawable = AppCompatResources.getDrawable(this, R.drawable.ic_zebra_logo);
+            if (logoDrawable != null) {
+                getSupportActionBar().setLogo(logoDrawable);
+            }
             getSupportActionBar().setDisplayUseLogoEnabled(true);
         }
 
@@ -734,6 +742,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
 
 
