@@ -126,18 +126,28 @@
         android:scaleType="fitCenter"
         android:contentDescription="Captured Baggage Image" />
 
-    <!-- Action Buttons Styled in Zebra Green (#A8F931) with Black Text and Icons -->
+    <!-- 
+      Action Buttons Styled in Zebra Green (#A8F931) with Black Text and Icons.
+      android:baselineAligned="false" and symmetric 4dp margins guarantee perfect horizontal
+      and vertical alignment regardless of text wrapping.
+    -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:baselineAligned="false"
+        android:gravity="center_vertical">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSoftScan"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_weight="1"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="4dp"
+            android:minHeight="54dp"
+            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:text="@string/trigger_soft_scan"
             android:textColor="@color/black"
             android:textStyle="bold"
@@ -150,8 +160,13 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSaveImage"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:minHeight="54dp"
+            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:text="@string/save_bag_photo"
             android:enabled="false"
             android:textColor="@color/black"
@@ -164,4 +179,5 @@
     </LinearLayout>
 
 </LinearLayout>
+
 
