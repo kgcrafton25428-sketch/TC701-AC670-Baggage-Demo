@@ -288,6 +288,12 @@ public class MainActivity extends AppCompatActivity {
         paramSetDataProcessorModule.putString("module", "DataProcessorModule");
         Bundle moduleParamsDataProcessor = new Bundle();
         moduleParamsDataProcessor.putString("barcode_decode_options", "2"); // 2 = Mandatory decode required
+
+        moduleParamsDataProcessor.putString("decoder_i2of5", "true");
+        moduleParamsDataProcessor.putString("decoder_i2of5_length1", "10");
+        moduleParamsDataProcessor.putString("decoder_i2of5_length2", "10");
+        moduleParamsDataProcessor.putString("decoder_i2of5_check_digit", "0");
+                
         paramSetDataProcessorModule.putBundle("module_params", moduleParamsDataProcessor);
 
         // Feedback Module
