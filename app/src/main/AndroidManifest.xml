@@ -18,7 +18,8 @@
     <application
         android:allowBackup="true"
         android:label="@string/app_name"
-        android:icon="@drawable/ic_zebra_logo"
+        android:icon="@drawable/ic_luggage"
+        android:roundIcon="@drawable/ic_luggage"
         android:supportsRtl="true"
         android:theme="@style/Theme.BaggageDemo">
         <activity
