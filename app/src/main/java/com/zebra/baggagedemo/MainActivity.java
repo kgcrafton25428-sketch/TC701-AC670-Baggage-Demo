@@ -283,18 +283,12 @@ public class MainActivity extends AppCompatActivity {
         // DataWedge Workflow modules expect an ArrayList<String> passed to "report_barcode_decoders"
         ArrayList<String> allowedSymbologies = new ArrayList<>();
         allowedSymbologies.add("I2of5");
-        allowedSymbologies.add("Interleaved2of5");
-        allowedSymbologies.add("I2OF5");
         allowedSymbologies.add("UpcA");
-        allowedSymbologies.add("UPCA");
         allowedSymbologies.add("Code128");
         allowedSymbologies.add("Code39");
         allowedSymbologies.add("EAN13");
 
         moduleContainerDecoderModule.putStringArrayList("report_barcode_decoders", allowedSymbologies);
-
-        // Pass module configuration in both module_info and module_params for maximum compatibility
-        paramSetContainerDecoderModule.putBundle("module_info", moduleContainerDecoderModule);
         paramSetContainerDecoderModule.putBundle("module_params", moduleContainerDecoderModule);
 
         // Data Processor Module (Enforces barcode decode requirement for color image capture)
@@ -355,7 +349,7 @@ public class MainActivity extends AppCompatActivity {
 
         bMain.putString("PROFILE_NAME", PROFILE_NAME);
         bMain.putString("PROFILE_ENABLED", "true");
-        bMain.putString("CONFIG_MODE", "OVERWRITE");
+        bMain.putString("CONFIG_MODE", "CREATE_IF_NOT_EXIST");
         bMain.putString("RESET_CONFIG", "true");
 
         Intent iSetConfig = new Intent();
@@ -757,10 +751,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
-
-
-
-
-
-
