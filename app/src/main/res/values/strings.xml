@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AC670 Baggage Demo</string>
+    <string name="app_name">&nbsp;AC670 Baggage Demo</string>
     <string name="scan_instructions">Press trigger: Device will read baggage tag and capture photo simultaneously</string>
     <string name="barcode_waiting">Waiting for scan…</string>
     <string name="label_barcode_data">Data:</string>
