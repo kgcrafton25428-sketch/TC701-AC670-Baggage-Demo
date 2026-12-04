@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Brand & Accent Colors -->
+    <color name="zebra_green">#A8F931</color>
     <color name="purple_500">#007ACC</color>
     <color name="purple_700">#005A9E</color>
     <color name="teal_200">#00BCF2</color>
@@ -10,4 +12,6 @@
     <color name="bg_light">#F5F5F5</color>
     <color name="card_bg">#EAEAEA</color>
     <color name="label_color">#555555</color>
+    <color name="warning_red">#D32F2F</color>
+    <color name="warning_red_bg">#FFEBEE</color>
 </resources>
