@@ -1,12 +1,12 @@
 <resources>
     <string name="app_name">AC670 Baggage Demo</string>
-    <string name="scan_instructions">Press TC701 trigger: Scan and Snap reads baggage tag and captures photo simultaneously</string>
+    <string name="scan_instructions">Press trigger: Device will read baggage tag and capture photo simultaneously</string>
     <string name="barcode_waiting">Waiting for scan…</string>
     <string name="label_barcode_data">Data:</string>
     <string name="label_symbology">Symbology:</string>
     <string name="label_length">Length:</string>
-    <string name="trigger_soft_scan">Trigger Scan &amp; Snap</string>
-    <string name="save_bag_photo">Save Bag Photo</string>
+    <string name="trigger_soft_scan">Trigger Scan</string>
+    <string name="save_bag_photo">Save Photo</string>
     <string name="photo_saved_success">Saved to Pictures/BaggageScans/</string>
 
     <!-- Hardware Compatibility Strings -->
