@@ -3,6 +3,7 @@ package com.zebra.baggagedemo;
 import android.content.BroadcastReceiver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
@@ -19,19 +20,25 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
-import android.widget.Button;
+import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.button.MaterialButton;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -50,22 +57,28 @@ public class MainActivity extends AppCompatActivity {
     private static final String INTENT_ACTION = "com.zebra.baggagedemo.ACTION";
 
     // UI Widgets
+    private TextView tvHardwareWarningBanner;
     private TextView tvBarcodeData;
     private TextView tvBarcodeSymbology;
     private TextView tvBarcodeLength;
     private ImageView ivBagPhoto;
-    private Button btnSaveImage;
-    private Button btnSoftScan;
+    private MaterialButton btnSaveImage;
+    private MaterialButton btnSoftScan;
 
     // Captured Data State
     private Bitmap lastCapturedBitmap = null;
     private String lastDecodedBarcode = "UNKNOWN_TAG";
+
+    // Hardware State
+    private boolean isAC670Present = false;
+    private String detectedScannerModel = "Unknown";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        tvHardwareWarningBanner = findViewById(R.id.tvHardwareWarningBanner);
         tvBarcodeData = findViewById(R.id.tvBarcodeData);
         tvBarcodeSymbology = findViewById(R.id.tvBarcodeSymbology);
         tvBarcodeLength = findViewById(R.id.tvBarcodeLength);
@@ -123,6 +136,24 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         }
+
+        // Secondary check: Device model check (Zebra TC701 natively houses the AC670)
+        String model = Build.MODEL != null ? Build.MODEL.toUpperCase(Locale.US) : "";
+        String device = Build.DEVICE != null ? Build.DEVICE.toUpperCase(Locale.US) : "";
+        Log.d(TAG, "Device Model: " + Build.MODEL + " | Device: " + Build.DEVICE + " | Manufacturer: " + Build.MANUFACTURER);
+
+        if (!isAC670Present && (model.contains("TC701") || device.contains("TC701"))) {
+            isAC670Present = true;
+            detectedScannerModel = "AC670 (TC701 Integrated)";
+        }
+
+        if (isAC670Present) {
+            Log.d(TAG, "Verified AC670 scan engine present (" + detectedScannerModel + "). Proceeding.");
+            tvHardwareWarningBanner.setVisibility(View.GONE);
+        } else {
+            Log.w(TAG, "AC670 scan engine NOT detected! Found: " + detectedScannerModel + " (Model: " + Build.MODEL + ")");
+            showHardwareIncompatibleDialog();
+        }
     }
 
     /**
@@ -169,8 +200,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-
-    
     @Override
     protected void onResume() {
         super.onResume();
@@ -231,12 +260,11 @@ public class MainActivity extends AppCompatActivity {
         moduleContainerDecoderModule.putString("illumination", "torch");
         moduleContainerDecoderModule.putString("decode_and_highlight_barcodes", "3"); // 3 = Decode and Highlight
 
-        // Enable Interleaved 2 of 5 in Workflow module params
+        // Enable Interleaved 2 of 5 in Workflow module params (10-digit airline baggage tags)
         moduleContainerDecoderModule.putString("decoder_i2of5", "true");
         moduleContainerDecoderModule.putString("decoder_i2of5_length1", "10");
         moduleContainerDecoderModule.putString("decoder_i2of5_length2", "10");
         moduleContainerDecoderModule.putString("decoder_i2of5_check_digit", "0");
-        
         paramSetContainerDecoderModule.putBundle("module_params", moduleContainerDecoderModule);
 
         // Data Processor Module (Enforces barcode decode requirement for color image capture)
@@ -245,7 +273,7 @@ public class MainActivity extends AppCompatActivity {
         paramSetDataProcessorModule.putString("module", "DataProcessorModule");
         Bundle moduleParamsDataProcessor = new Bundle();
         moduleParamsDataProcessor.putString("barcode_decode_options", "2"); // 2 = Mandatory decode required
-        paramSetDataProcessorModule.putBundle("module_params", moduleParamsDataProcessor);    
+        paramSetDataProcessorModule.putBundle("module_params", moduleParamsDataProcessor);
 
         // Feedback Module
         Bundle paramSetFeedbackModule = new Bundle();
@@ -259,6 +287,7 @@ public class MainActivity extends AppCompatActivity {
 
         ArrayList<Bundle> paramSetList = new ArrayList<>();
         paramSetList.add(paramSetContainerDecoderModule);
+        paramSetList.add(paramSetDataProcessorModule);
         paramSetList.add(paramSetFeedbackModule);
 
         paramList.putParcelableArrayList("workflow_params", paramSetList);
@@ -314,7 +343,6 @@ public class MainActivity extends AppCompatActivity {
      */
     private String getSymbologyName(String barcodeType, String barcodeData) {
         if (barcodeType == null || barcodeType.trim().isEmpty()) {
-            // If DataWedge did not report symbology type, infer from standard patterns
             if (barcodeData != null && barcodeData.matches("^\\d{12}$")) {
                 return "UPC-A";
             } else if (barcodeData != null && barcodeData.matches("^\\d{10}$")) {
@@ -393,7 +421,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-
     /**
      * BroadcastReceiver listening for DataWedge intent delivery
      */
@@ -451,13 +478,13 @@ public class MainActivity extends AppCompatActivity {
 
                             if (!barcode.isEmpty()) {
                                 lastDecodedBarcode = barcode;
-                                String friendlySymbology = getSymbologyName(rawType);
+                                String friendlySymbology = getSymbologyName(rawType, barcode);
 
                                 tvBarcodeData.setText(barcode);
-                                tvBarcodeSymbology.setText(friendlySymbology + " (Type " + rawType + ")");
+                                tvBarcodeSymbology.setText(friendlySymbology);
                                 tvBarcodeLength.setText(lengthStr + " chars");
 
-                                Log.d(TAG, "Barcode decoded: " + barcode + " | Symbology: " + friendlySymbology + " | Length: " + lengthStr);
+                                Log.d(TAG, "Barcode decoded: " + barcode + " | Symbology: " + friendlySymbology + " (raw: " + rawType + ") | Length: " + lengthStr);
                                 dataProcessed = true;
                             }
                         }
@@ -517,10 +544,10 @@ public class MainActivity extends AppCompatActivity {
 
                         if (!barcode.isEmpty()) {
                             lastDecodedBarcode = barcode;
-                            String friendlySymbology = getSymbologyName(rawType);
+                            String friendlySymbology = getSymbologyName(rawType, barcode);
 
                             tvBarcodeData.setText(barcode);
-                            tvBarcodeSymbology.setText(friendlySymbology + " (Type " + rawType + ")");
+                            tvBarcodeSymbology.setText(friendlySymbology);
                             tvBarcodeLength.setText(lengthStr + " chars");
                             dataProcessed = true;
                         }
@@ -553,15 +580,15 @@ public class MainActivity extends AppCompatActivity {
         }
 
         // =========================================================================
-        // Fallback: Direct Barcode extras
+        // Fallback: Direct Barcode extras (Only executed if Workflow didn't process)
         // =========================================================================
-        if (extras.containsKey("com.symbol.datawedge.data_string")) {
+        if (!dataProcessed && extras.containsKey("com.symbol.datawedge.data_string")) {
             String barcode = extras.getString("com.symbol.datawedge.data_string");
             String rawType = extras.getString("com.symbol.datawedge.label_type", "");
-            Log.d(TAG, "Direct Barcode extra: " + barcode + " (" + rawType + ")");
+            Log.d(TAG, "Direct Barcode extra fallback: " + barcode + " (" + rawType + ")");
             if (barcode != null && !barcode.isEmpty()) {
                 lastDecodedBarcode = barcode;
-                String friendlySymbology = getSymbologyName(rawType);
+                String friendlySymbology = getSymbologyName(rawType, barcode);
 
                 tvBarcodeData.setText(barcode);
                 tvBarcodeSymbology.setText(friendlySymbology);
@@ -700,6 +727,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
 
 
