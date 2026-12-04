@@ -126,7 +126,7 @@
         android:scaleType="fitCenter"
         android:contentDescription="Captured Baggage Image" />
 
-    <!-- Action Buttons with Material Icons -->
+    <!-- Action Buttons Styled in Zebra Green (#A8F931) with Black Text and Icons -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -139,7 +139,11 @@
             android:layout_weight="1"
             android:layout_marginEnd="8dp"
             android:text="@string/trigger_soft_scan"
+            android:textColor="@color/black"
+            android:textStyle="bold"
+            app:backgroundTint="@color/zebra_green"
             app:icon="@drawable/ic_barcode_scan"
+            app:iconTint="@color/black"
             app:iconGravity="textStart"
             app:iconPadding="8dp" />
 
@@ -150,9 +154,14 @@
             android:layout_weight="1"
             android:text="@string/save_bag_photo"
             android:enabled="false"
+            android:textColor="@color/black"
+            android:textStyle="bold"
+            app:backgroundTint="@color/zebra_green"
             app:icon="@drawable/ic_save"
+            app:iconTint="@color/black"
             app:iconGravity="textStart"
             app:iconPadding="8dp" />
     </LinearLayout>
 
 </LinearLayout>
+
