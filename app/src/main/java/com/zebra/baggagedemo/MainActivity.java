@@ -359,34 +359,56 @@ public class MainActivity extends AppCompatActivity {
         sendDataWedgeSetConfig(profileConfig);
     }
 
-    private void disableBarcodePluginAndSetDecoders() {
-        Bundle profileConfig = new Bundle();
-        profileConfig.putString("PROFILE_NAME", PROFILE_NAME);
-        profileConfig.putString("PROFILE_ENABLED", "true");
-        profileConfig.putString("CONFIG_MODE", "UPDATE");
+        private void disableBarcodePluginAndSetDecoders() {
+        // First Pass: Update the Decoders on the hardware
+        Bundle setDecodersBundle = new Bundle();
+        setDecodersBundle.putString("PROFILE_NAME", PROFILE_NAME);
+        setDecodersBundle.putString("PROFILE_ENABLED", "true");
+        setDecodersBundle.putString("CONFIG_MODE", "UPDATE");
 
-        Bundle barcodePlugin = new Bundle();
-        barcodePlugin.putString("PLUGIN_NAME", "BARCODE");
-        barcodePlugin.putString("RESET_CONFIG", "false");
+        Bundle barcodePluginHardware = new Bundle();
+        barcodePluginHardware.putString("PLUGIN_NAME", "BARCODE");
+        barcodePluginHardware.putString("RESET_CONFIG", "false");
 
-        Bundle barcodeParams = new Bundle();
-        // CRITICAL: Must be false so Workflow Input is not blocked
-        barcodeParams.putString("barcode_input_enabled", "false");
-        barcodeParams.putString("scanner_selection", "auto");
-        barcodeParams.putString("decoder_i2of5", "true");
-        barcodeParams.putString("decoder_i2of5_length1", "10");
-        barcodeParams.putString("decoder_i2of5_length2", "10");
-        barcodeParams.putString("decoder_i2of5_check_digit", "0");
-        barcodeParams.putString("illumination_mode", "torch");
-        barcodeParams.putString("aim_mode", "on");
+        Bundle barcodeHardwareParams = new Bundle();
+        barcodeHardwareParams.putString("scanner_selection", "auto");
+        // Enable Interleaved 2 of 5 AND set fixed length 10
+        barcodeHardwareParams.putString("decoder_i2of5", "true");
+        barcodeHardwareParams.putString("decoder_i2of5_length1", "10");
+        barcodeHardwareParams.putString("decoder_i2of5_length2", "10");
+        barcodeHardwareParams.putString("decoder_i2of5_check_digit", "0");
+        // Enable UPC-A
+        barcodeHardwareParams.putString("decoder_upca", "true");
+        
+        barcodeHardwareParams.putString("illumination_mode", "torch");
+        barcodeHardwareParams.putString("aim_mode", "on");
 
-        barcodePlugin.putBundle("PARAM_LIST", barcodeParams);
+        barcodePluginHardware.putBundle("PARAM_LIST", barcodeHardwareParams);
+        ArrayList<Bundle> hardwareList = new ArrayList<>();
+        hardwareList.add(barcodePluginHardware);
+        setDecodersBundle.putParcelableArrayList("PLUGIN_CONFIG", hardwareList);
+        sendDataWedgeSetConfig(setDecodersBundle);
 
-        ArrayList<Bundle> pluginList = new ArrayList<>();
-        pluginList.add(barcodePlugin);
-        profileConfig.putParcelableArrayList("PLUGIN_CONFIG", pluginList);
+        // Second Pass: Now disable the standard Barcode Input plugin so Workflow can run
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            Bundle disableBarcodeBundle = new Bundle();
+            disableBarcodeBundle.putString("PROFILE_NAME", PROFILE_NAME);
+            disableBarcodeBundle.putString("PROFILE_ENABLED", "true");
+            disableBarcodeBundle.putString("CONFIG_MODE", "UPDATE");
 
-        sendDataWedgeSetConfig(profileConfig);
+            Bundle barcodePluginDisable = new Bundle();
+            barcodePluginDisable.putString("PLUGIN_NAME", "BARCODE");
+            barcodePluginDisable.putString("RESET_CONFIG", "false");
+
+            Bundle barcodeDisableParams = new Bundle();
+            barcodeDisableParams.putString("barcode_input_enabled", "false"); // Critical to allow Workflow
+            
+            barcodePluginDisable.putBundle("PARAM_LIST", barcodeDisableParams);
+            ArrayList<Bundle> disableList = new ArrayList<>();
+            disableList.add(barcodePluginDisable);
+            disableBarcodeBundle.putParcelableArrayList("PLUGIN_CONFIG", disableList);
+            sendDataWedgeSetConfig(disableBarcodeBundle);
+        }, 150);
     }
 
     private void configureWorkflowPlugin() {
@@ -457,5 +479,6 @@ public class MainActivity extends AppCompatActivity {
         sendBroadcast(i);
     }
 }
+
 
 
