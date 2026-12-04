@@ -51,6 +51,8 @@ public class MainActivity extends AppCompatActivity {
 
     // UI Widgets
     private TextView tvBarcodeData;
+    private TextView tvBarcodeSymbology;
+    private TextView tvBarcodeLength;
     private ImageView ivBagPhoto;
     private Button btnSaveImage;
     private Button btnSoftScan;
@@ -65,6 +67,8 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         tvBarcodeData = findViewById(R.id.tvBarcodeData);
+        tvBarcodeSymbology = findViewById(R.id.tvBarcodeSymbology);
+        tvBarcodeLength = findViewById(R.id.tvBarcodeLength);
         ivBagPhoto = findViewById(R.id.ivBagPhoto);
         btnSaveImage = findViewById(R.id.btnSaveImage);
         btnSoftScan = findViewById(R.id.btnSoftScan);
@@ -213,6 +217,60 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
+     * Translates DataWedge's numeric barcodetype / label type strings into human-readable symbology names.
+     */
+    private String getSymbologyName(String barcodeType) {
+        if (barcodeType == null || barcodeType.isEmpty()) {
+            return "Unknown";
+        }
+
+        switch (barcodeType.trim()) {
+            case "1":
+                return "Code 39";
+            case "2":
+                return "Codabar";
+            case "3":
+                return "Code 128";
+            case "4":
+                return "Discrete 2 of 5";
+            case "5":
+                return "Interleaved 2 of 5";
+            case "7":
+                return "EAN-8";
+            case "8":
+                return "UPC-A";
+            case "9":
+                return "UPC-E0";
+            case "10":
+                return "Interleaved 2 of 5";
+            case "11":
+                return "EAN-13";
+            case "12":
+                return "Code 11";
+            case "14":
+                return "MSI";
+            case "19":
+                return "Matrix 2 of 5";
+            case "21":
+                return "PDF417";
+            case "27":
+                return "Data Matrix";
+            case "28":
+                return "QR Code";
+            case "36":
+                return "GS1 DataBar";
+            case "72":
+                return "Aztec";
+            default:
+                // If DataWedge passes standard string labels (e.g., LABEL-TYPE-I2OF5)
+                if (barcodeType.startsWith("LABEL-TYPE-")) {
+                    return barcodeType.replace("LABEL-TYPE-", "");
+                }
+                return "Type " + barcodeType;
+        }
+    }
+
+    /**
      * BroadcastReceiver listening for DataWedge intent delivery
      */
     private final BroadcastReceiver scanReceiver = new BroadcastReceiver() {
@@ -229,7 +287,7 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Handles Scan and Snap output from DataWedge.
-     * Parses the workflow JSON payload and processes both the barcode and the color image.
+     * Parses the workflow JSON payload and processes both the barcode metadata and the color image.
      */
     private void handleDataWedgeIntent(Intent intent) {
         boolean dataProcessed = false;
@@ -257,7 +315,6 @@ public class MainActivity extends AppCompatActivity {
             if (jsonData != null && !jsonData.trim().isEmpty()) {
                 try {
                     JSONArray jsonArray = new JSONArray(jsonData);
-                    StringBuilder barcodesBuilder = new StringBuilder();
 
                     for (int i = 0; i < jsonArray.length(); i++) {
                         JSONObject workflowObj = jsonArray.getJSONObject(i);
@@ -265,14 +322,18 @@ public class MainActivity extends AppCompatActivity {
                         // --- 1. Barcode Decoding Item ---
                         if (workflowObj.has("string_data") || workflowObj.has("data")) {
                             String barcode = workflowObj.optString("string_data", workflowObj.optString("data", ""));
-                            String symbology = workflowObj.optString("barcodetype", workflowObj.optString("label_type", ""));
+                            String rawType = workflowObj.optString("barcodetype", workflowObj.optString("label_type", ""));
+                            String lengthStr = workflowObj.optString("length", String.valueOf(barcode.length()));
+
                             if (!barcode.isEmpty()) {
                                 lastDecodedBarcode = barcode;
-                                barcodesBuilder.append(barcode);
-                                if (!symbology.isEmpty()) {
-                                    barcodesBuilder.append(" (Symbology: ").append(symbology).append(")");
-                                }
-                                barcodesBuilder.append("\n");
+                                String friendlySymbology = getSymbologyName(rawType);
+
+                                tvBarcodeData.setText(barcode);
+                                tvBarcodeSymbology.setText(friendlySymbology + " (Type " + rawType + ")");
+                                tvBarcodeLength.setText(lengthStr + " chars");
+
+                                Log.d(TAG, "Barcode decoded: " + barcode + " | Symbology: " + friendlySymbology + " | Length: " + lengthStr);
                                 dataProcessed = true;
                             }
                         }
@@ -305,10 +366,6 @@ public class MainActivity extends AppCompatActivity {
                             }
                         }
                     }
-
-                    if (barcodesBuilder.length() > 0) {
-                        tvBarcodeData.setText("Bag Tag: " + barcodesBuilder.toString().trim());
-                    }
                 } catch (Exception e) {
                     Log.e(TAG, "Error parsing Workflow JSON string", e);
                 }
@@ -331,9 +388,16 @@ public class MainActivity extends AppCompatActivity {
                 for (Bundle itemBundle : workflowBundles) {
                     if (itemBundle.containsKey("string_data") || itemBundle.containsKey("data")) {
                         String barcode = itemBundle.getString("string_data", itemBundle.getString("data", ""));
+                        String rawType = itemBundle.getString("barcodetype", itemBundle.getString("label_type", ""));
+                        String lengthStr = itemBundle.getString("length", String.valueOf(barcode.length()));
+
                         if (!barcode.isEmpty()) {
                             lastDecodedBarcode = barcode;
-                            tvBarcodeData.setText("Bag Tag: " + barcode);
+                            String friendlySymbology = getSymbologyName(rawType);
+
+                            tvBarcodeData.setText(barcode);
+                            tvBarcodeSymbology.setText(friendlySymbology + " (Type " + rawType + ")");
+                            tvBarcodeLength.setText(lengthStr + " chars");
                             dataProcessed = true;
                         }
                     }
@@ -369,11 +433,15 @@ public class MainActivity extends AppCompatActivity {
         // =========================================================================
         if (extras.containsKey("com.symbol.datawedge.data_string")) {
             String barcode = extras.getString("com.symbol.datawedge.data_string");
-            String symbology = extras.getString("com.symbol.datawedge.label_type");
-            Log.d(TAG, "Direct Barcode extra: " + barcode + " (" + symbology + ")");
+            String rawType = extras.getString("com.symbol.datawedge.label_type", "");
+            Log.d(TAG, "Direct Barcode extra: " + barcode + " (" + rawType + ")");
             if (barcode != null && !barcode.isEmpty()) {
                 lastDecodedBarcode = barcode;
-                tvBarcodeData.setText("Bag Tag: " + barcode + (symbology != null ? " (" + symbology + ")" : ""));
+                String friendlySymbology = getSymbologyName(rawType);
+
+                tvBarcodeData.setText(barcode);
+                tvBarcodeSymbology.setText(friendlySymbology);
+                tvBarcodeLength.setText(barcode.length() + " chars");
                 dataProcessed = true;
             }
         }
