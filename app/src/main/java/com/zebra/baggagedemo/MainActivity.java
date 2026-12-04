@@ -32,6 +32,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
+import java.util.Set;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -64,7 +65,7 @@ public class MainActivity extends AppCompatActivity {
         btnSaveImage = findViewById(R.id.btnSaveImage);
         btnSoftScan = findViewById(R.id.btnSoftScan);
 
-        // Create the profile using the modified Workflow sample template (Scan and Snap)
+        // Create the profile using the sample app's workflow template
         createProfile();
 
         // Soft Trigger button handler
@@ -88,9 +89,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
 
-        // Register broadcast receiver for DataWedge intent output
+        // Register broadcast receiver with both Action and Default Category
         IntentFilter filter = new IntentFilter();
         filter.addAction(INTENT_ACTION);
+        filter.addCategory(Intent.CATEGORY_DEFAULT);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(scanReceiver, filter, Context.RECEIVER_EXPORTED);
@@ -125,27 +127,26 @@ public class MainActivity extends AppCompatActivity {
 
         /*###### Configurations for Workflow Input [Start] ######*/
         bConfigWorkflow.putString("PLUGIN_NAME", "WORKFLOW");
-        bConfigWorkflow.putString("RESET_CONFIG", "true"); // Resets conflicting input configurations
+        bConfigWorkflow.putString("RESET_CONFIG", "true");
         bConfigWorkflow.putString("workflow_input_enabled", "true");
-        bConfigWorkflow.putString("selected_workflow_name", "scan_and_snap"); // Changed to scan_and_snap
-        bConfigWorkflow.putString("workflow_input_source", "1"); // 1 = Imager (AC670)
+        bConfigWorkflow.putString("selected_workflow_name", "scan_and_snap");
+        bConfigWorkflow.putString("workflow_input_source", "1"); // 1 = Imager
         /*###### Configurations for Workflow Input [Finish] ######*/
 
         Bundle paramList = new Bundle();
-        paramList.putString("workflow_name", "scan_and_snap"); // Changed to scan_and_snap
+        paramList.putString("workflow_name", "scan_and_snap");
         paramList.putString("workflow_input_source", "1");
 
-        // 1. Decoder & Barcode Tracking Module
+        // Barcode Tracker Module
         Bundle paramSetContainerDecoderModule = new Bundle();
         paramSetContainerDecoderModule.putString("module", "BarcodeTrackerModule");
         Bundle moduleContainerDecoderModule = new Bundle();
         moduleContainerDecoderModule.putString("session_timeout", "16000");
-        moduleContainerDecoderModule.putString("illumination", "torch"); // AC670 illumination enabled
-        // 1-off, 2-highlight only, 3-decode and highlight
-        moduleContainerDecoderModule.putString("decode_and_highlight_barcodes", "3");
+        moduleContainerDecoderModule.putString("illumination", "torch");
+        moduleContainerDecoderModule.putString("decode_and_highlight_barcodes", "3"); // 3 = Decode and Highlight
         paramSetContainerDecoderModule.putBundle("module_params", moduleContainerDecoderModule);
 
-        // 2. Feedback Module
+        // Feedback Module
         Bundle paramSetFeedbackModule = new Bundle();
         paramSetFeedbackModule.putString("module", "FeedbackModule");
         Bundle moduleParamsFeedback = new Bundle();
@@ -176,7 +177,7 @@ public class MainActivity extends AppCompatActivity {
         bParamsIntent.putString("intent_action", INTENT_ACTION);
         bParamsIntent.putString("intent_category", "android.intent.category.DEFAULT");
         bParamsIntent.putInt("intent_delivery", 2); // 2 = Broadcast
-        bParamsIntent.putString("intent_use_content_provider", "true"); // Fetch high-res image via ContentProvider
+        bParamsIntent.putString("intent_use_content_provider", "true");
         bConfigIntent.putBundle("PARAM_LIST", bParamsIntent);
         bundlePluginConfig.add(bConfigIntent);
         /*###### Configurations for Intent Output [Finish] ######*/
@@ -204,7 +205,7 @@ public class MainActivity extends AppCompatActivity {
         iSetConfig.putExtra("SEND_RESULT", "COMPLETE_RESULT");
         iSetConfig.putExtra("COMMAND_IDENTIFIER", "CREATE_PROFILE");
         this.sendBroadcast(iSetConfig);
-        Log.d(TAG, "Sent atomic SET_CONFIG with Scan and Snap workflow");
+        Log.d(TAG, "createProfile() broadcast sent for Scan and Snap");
     }
 
     /**
@@ -223,18 +224,102 @@ public class MainActivity extends AppCompatActivity {
     };
 
     /**
-     * Handles Scan and Snap output:
-     * Receives barcode decode data and color image simultaneously
+     * Handles Scan and Snap output from DataWedge.
+     * Comprehensive extractor supporting Workflow Bundle lists, JSON strings,
+     * ContentProvider URIs, and direct barcode extras.
      */
     private void handleDataWedgeIntent(Intent intent) {
         boolean dataProcessed = false;
+        Bundle extras = intent.getExtras();
 
-        // Path 1: Check for Scan and Snap / Workflow JSON array
-        if (intent.hasExtra("com.symbol.datawedge.data")) {
-            String jsonData = intent.getStringExtra("com.symbol.datawedge.data");
-            Log.d(TAG, "Scan and Snap JSON data received: " + jsonData);
+        if (extras == null) {
+            Log.w(TAG, "Intent has no extras");
+            return;
+        }
 
-            if (jsonData != null && !jsonData.isEmpty()) {
+        // Diagnostic log: Print all incoming extra keys
+        Set<String> keys = extras.keySet();
+        for (String key : keys) {
+            Object val = extras.get(key);
+            Log.d(TAG, "Extra [" + key + "] type=" + (val != null ? val.getClass().getSimpleName() : "null"));
+        }
+
+        // =========================================================================
+        // Path 1: Workflow Data delivered as an ArrayList of Bundles
+        // (Standard DataWedge Workflow output format for Scan and Snap)
+        // =========================================================================
+        ArrayList<Bundle> workflowBundles = null;
+        if (extras.containsKey("com.symbol.datawedge.workflow_data")) {
+            workflowBundles = extras.getParcelableArrayList("com.symbol.datawedge.workflow_data");
+        } else if (extras.containsKey("com.symbol.datawedge.data") && extras.get("com.symbol.datawedge.data") instanceof ArrayList) {
+            workflowBundles = extras.getParcelableArrayList("com.symbol.datawedge.data");
+        }
+
+        if (workflowBundles != null && !workflowBundles.isEmpty()) {
+            Log.d(TAG, "Processing Workflow Bundle list (size=" + workflowBundles.size() + ")");
+            StringBuilder barcodesBuilder = new StringBuilder();
+
+            for (Bundle itemBundle : workflowBundles) {
+                // Check for barcode string
+                String barcode = null;
+                if (itemBundle.containsKey("data")) {
+                    barcode = itemBundle.getString("data");
+                } else if (itemBundle.containsKey("string_data")) {
+                    barcode = itemBundle.getString("string_data");
+                }
+
+                if (barcode != null && !barcode.isEmpty()) {
+                    String symbology = itemBundle.getString("label_type", "");
+                    lastDecodedBarcode = barcode;
+                    barcodesBuilder.append(barcode);
+                    if (!symbology.isEmpty()) {
+                        barcodesBuilder.append(" (").append(symbology).append(")");
+                    }
+                    barcodesBuilder.append("\n");
+                    dataProcessed = true;
+                }
+
+                // Check for image URI (ContentProvider delivery)
+                if (itemBundle.containsKey("uri")) {
+                    String uriString = itemBundle.getString("uri");
+                    int orientation = itemBundle.getInt("orientation", 0);
+                    Log.d(TAG, "Workflow image URI: " + uriString);
+                    Bitmap bmp = fetchImageFromDataWedgeUri(uriString, orientation);
+                    if (bmp != null) {
+                        lastCapturedBitmap = bmp;
+                        ivBagPhoto.setImageBitmap(bmp);
+                        btnSaveImage.setEnabled(true);
+                        dataProcessed = true;
+                    }
+                }
+                // Check for direct image byte array
+                else if (itemBundle.containsKey("raw_data")) {
+                    byte[] rawBytes = itemBundle.getByteArray("raw_data");
+                    if (rawBytes != null && rawBytes.length > 0) {
+                        Bitmap bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length);
+                        if (bmp != null) {
+                            lastCapturedBitmap = bmp;
+                            ivBagPhoto.setImageBitmap(bmp);
+                            btnSaveImage.setEnabled(true);
+                            dataProcessed = true;
+                        }
+                    }
+                }
+            }
+
+            if (barcodesBuilder.length() > 0) {
+                tvBarcodeData.setText("Bag Tag: " + barcodesBuilder.toString().trim());
+            }
+        }
+
+        // =========================================================================
+        // Path 2: Workflow Data delivered as a JSON String
+        // =========================================================================
+        if (!dataProcessed && extras.containsKey("com.symbol.datawedge.data") && extras.get("com.symbol.datawedge.data") instanceof String) {
+            String jsonData = extras.getString("com.symbol.datawedge.data");
+            Log.d(TAG, "Processing Workflow JSON String: " + jsonData);
+
+            if (jsonData != null && !jsonData.trim().isEmpty()) {
                 try {
                     JSONArray jsonArray = new JSONArray(jsonData);
                     StringBuilder barcodesBuilder = new StringBuilder();
@@ -242,21 +327,21 @@ public class MainActivity extends AppCompatActivity {
                     for (int i = 0; i < jsonArray.length(); i++) {
                         JSONObject workflowObj = jsonArray.getJSONObject(i);
 
-                        // 1. Decoded barcode string
-                        if (workflowObj.has("string_data")) {
-                            String barcodeData = workflowObj.getString("string_data");
-                            String symbology = workflowObj.optString("barcodetype", "");
-                            if (!barcodeData.isEmpty()) {
-                                lastDecodedBarcode = barcodeData;
-                                barcodesBuilder.append(barcodeData);
+                        if (workflowObj.has("string_data") || workflowObj.has("data")) {
+                            String barcode = workflowObj.optString("string_data", workflowObj.optString("data", ""));
+                            String symbology = workflowObj.optString("barcodetype", workflowObj.optString("label_type", ""));
+                            if (!barcode.isEmpty()) {
+                                lastDecodedBarcode = barcode;
+                                barcodesBuilder.append(barcode);
                                 if (!symbology.isEmpty()) {
                                     barcodesBuilder.append(" (").append(symbology).append(")");
                                 }
                                 barcodesBuilder.append("\n");
+                                dataProcessed = true;
                             }
                         }
-                        // 2. Captured AC670 color photo URI
-                        else if (workflowObj.has("uri")) {
+
+                        if (workflowObj.has("uri")) {
                             String uriString = workflowObj.getString("uri");
                             int orientation = workflowObj.optInt("orientation", 0);
                             Bitmap bmp = fetchImageFromDataWedgeUri(uriString, orientation);
@@ -266,9 +351,7 @@ public class MainActivity extends AppCompatActivity {
                                 btnSaveImage.setEnabled(true);
                                 dataProcessed = true;
                             }
-                        }
-                        // 3. Captured AC670 raw byte buffer fallback
-                        else if (workflowObj.has("byte_data")) {
+                        } else if (workflowObj.has("byte_data")) {
                             String base64Data = workflowObj.getString("byte_data");
                             byte[] decodedBytes = Base64.decode(base64Data, Base64.DEFAULT);
                             Bitmap bmp = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.length);
@@ -283,18 +366,29 @@ public class MainActivity extends AppCompatActivity {
 
                     if (barcodesBuilder.length() > 0) {
                         tvBarcodeData.setText("Bag Tag: " + barcodesBuilder.toString().trim());
-                        dataProcessed = true;
                     }
-
                 } catch (Exception e) {
-                    Log.e(TAG, "Error parsing Scan and Snap JSON", e);
+                    Log.e(TAG, "Error parsing Workflow JSON string", e);
                 }
             }
         }
 
-        // Path 2: Check for image payload passed directly via image_data bundle/byte array
-        if (intent.hasExtra("com.symbol.datawedge.image_data")) {
-            byte[] imageBytes = intent.getByteArrayExtra("com.symbol.datawedge.image_data");
+        // =========================================================================
+        // Path 3: Direct Barcode / ContentProvider fallbacks
+        // =========================================================================
+        if (extras.containsKey("com.symbol.datawedge.data_string")) {
+            String barcode = extras.getString("com.symbol.datawedge.data_string");
+            String symbology = extras.getString("com.symbol.datawedge.label_type");
+            Log.d(TAG, "Direct Barcode extra: " + barcode + " (" + symbology + ")");
+            if (barcode != null && !barcode.isEmpty()) {
+                lastDecodedBarcode = barcode;
+                tvBarcodeData.setText("Bag Tag: " + barcode + (symbology != null ? " (" + symbology + ")" : ""));
+                dataProcessed = true;
+            }
+        }
+
+        if (extras.containsKey("com.symbol.datawedge.image_data")) {
+            byte[] imageBytes = extras.getByteArray("com.symbol.datawedge.image_data");
             if (imageBytes != null && imageBytes.length > 0) {
                 Bitmap bmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
                 if (bmp != null) {
@@ -306,21 +400,10 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // Path 3: Direct barcode string extra fallback
-        if (intent.hasExtra("com.symbol.datawedge.data_string")) {
-            String barcode = intent.getStringExtra("com.symbol.datawedge.data_string");
-            String symbology = intent.getStringExtra("com.symbol.datawedge.label_type");
-            Log.d(TAG, "Barcode extra received: " + barcode + " (" + symbology + ")");
-
-            if (barcode != null && !barcode.isEmpty()) {
-                lastDecodedBarcode = barcode;
-                tvBarcodeData.setText("Bag Tag: " + barcode + (symbology != null ? " (" + symbology + ")" : ""));
-                dataProcessed = true;
-            }
-        }
-
         if (dataProcessed) {
-            Toast.makeText(this, "Scan and Snap completed!", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Scan & Snap received!", Toast.LENGTH_SHORT).show();
+        } else {
+            Log.w(TAG, "Broadcast received but no recognized barcode or image payload found.");
         }
     }
 
@@ -337,8 +420,10 @@ public class MainActivity extends AppCompatActivity {
                 int nextUriIdx = cursor.getColumnIndex("next_data_uri");
 
                 do {
-                    baos.write(cursor.getBlob(dataIdx));
-                    String nextUri = cursor.getString(nextUriIdx);
+                    if (dataIdx != -1) {
+                        baos.write(cursor.getBlob(dataIdx));
+                    }
+                    String nextUri = (nextUriIdx != -1) ? cursor.getString(nextUriIdx) : null;
                     cursor.close();
 
                     if (nextUri == null || nextUri.isEmpty()) {
@@ -349,6 +434,11 @@ public class MainActivity extends AppCompatActivity {
             }
 
             byte[] imageBytes = baos.toByteArray();
+            if (imageBytes.length == 0) {
+                Log.w(TAG, "ContentProvider returned 0 bytes for URI: " + uriString);
+                return null;
+            }
+
             Bitmap rawBitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
 
             if (orientation != 0 && rawBitmap != null) {
