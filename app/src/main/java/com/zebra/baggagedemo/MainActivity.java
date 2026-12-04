@@ -67,7 +67,7 @@ public class MainActivity extends AppCompatActivity {
         btnSaveImage = findViewById(R.id.btnSaveImage);
         btnSoftScan = findViewById(R.id.btnSoftScan);
 
-        // Step 1: Initialize DataWedge Profile configured for Scan and Snap
+        // Step 1: Initialize DataWedge Profile with atomic Scan and Snap configuration
         initializeDataWedgeProfile();
 
         // Optional Soft Trigger button
@@ -100,7 +100,7 @@ public class MainActivity extends AppCompatActivity {
             registerReceiver(scanReceiver, filter);
         }
 
-        // Switch to profile and ensure Scan and Snap data capture is active
+        // Switch profile and activate Workflow (Scan and Snap)
         activateScanAndSnapDataCapture();
     }
 
@@ -134,7 +134,7 @@ public class MainActivity extends AppCompatActivity {
     private void handleDataWedgeIntent(Intent intent) {
         boolean dataProcessed = false;
 
-        // Path 1: Check for Scan and Snap / Workflow NextGen JSON array
+        // Path 1: Check for Scan and Snap / Workflow JSON array
         if (intent.hasExtra("com.symbol.datawedge.data")) {
             String jsonData = intent.getStringExtra("com.symbol.datawedge.data");
             Log.d(TAG, "Scan and Snap JSON data received: " + jsonData);
@@ -294,12 +294,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Complete initialization sequence for Scan and Snap:
-     * 1. Creates profile explicitly
-     * 2. Associates profile with package
-     * 3. Configures Intent Broadcast Output & disables Keystroke
-     * 4. Enables Barcode Input with I2of5 (Length 10), UPC-A, Code 128, and Code 39
-     * 5. Configures native Scan and Snap workflow on the AC670 imager
+     * Initializes DataWedge Profile in an atomic SET_CONFIG update.
+     * Crucially:
+     * 1. BARCODE input is explicitly disabled (barcode_input_enabled = "false")
+     *    because BARCODE and WORKFLOW input plugins are mutually exclusive in DataWedge.
+     * 2. Decoders (I2of5 locked to 10 digits, UPC-A, Code 128, Code 39) are programmed.
+     * 3. WORKFLOW input is enabled with selected_workflow_name = "scan_and_snap".
+     * 4. INTENT output is enabled with Broadcast delivery.
      */
     private void initializeDataWedgeProfile() {
         // Step 1: Explicitly Create Profile
@@ -309,143 +310,91 @@ public class MainActivity extends AppCompatActivity {
         sendBroadcast(createProfileIntent);
 
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            // Step 2: Associate with this Application
-            Bundle profileConfig = new Bundle();
-            profileConfig.putString("PROFILE_NAME", PROFILE_NAME);
-            profileConfig.putString("PROFILE_ENABLED", "true");
-            profileConfig.putString("CONFIG_MODE", "UPDATE");
+            Bundle masterProfileConfig = new Bundle();
+            masterProfileConfig.putString("PROFILE_NAME", PROFILE_NAME);
+            masterProfileConfig.putString("PROFILE_ENABLED", "true");
+            masterProfileConfig.putString("CONFIG_MODE", "UPDATE");
 
+            // Associate with this application package
             Bundle appConfig = new Bundle();
             appConfig.putString("PACKAGE_NAME", getPackageName());
             appConfig.putStringArray("ACTIVITY_LIST", new String[]{"*"});
-            profileConfig.putParcelableArray("APP_LIST", new Bundle[]{appConfig});
-            sendDataWedgeSetConfig(profileConfig);
+            masterProfileConfig.putParcelableArray("APP_LIST", new Bundle[]{appConfig});
 
-            // Step 3: Configure Output Plugins (Enable Broadcast Intent, Disable Keystroke)
-            configureOutputPlugins();
+            ArrayList<Bundle> pluginConfigList = new ArrayList<>();
 
-            // Step 4: Configure Hardware Barcode Decoders (I2of5, UPC-A, Code 128, Code 39)
-            configureBarcodeDecoders();
+            // 1. BARCODE Plugin: MUST be disabled so Workflow can be active
+            Bundle barcodePlugin = new Bundle();
+            barcodePlugin.putString("PLUGIN_NAME", "BARCODE");
+            barcodePlugin.putString("RESET_CONFIG", "false");
+            Bundle barcodeParams = new Bundle();
+            barcodeParams.putString("barcode_input_enabled", "false"); // Critical: Disable Barcode input
+            barcodeParams.putString("scanner_selection", "auto");
 
-            // Step 5: Configure and Enable Scan and Snap Workflow Plugin
-            configureScanAndSnapWorkflowPlugin();
+            // Hardware decoders programmed for the underlying AC670 scan engine
+            barcodeParams.putString("decoder_i2of5", "true");
+            barcodeParams.putString("decoder_i2of5_length1", "10");
+            barcodeParams.putString("decoder_i2of5_length2", "10");
+            barcodeParams.putString("decoder_i2of5_check_digit", "0");
+            barcodeParams.putString("decoder_upca", "true");
+            barcodeParams.putString("decoder_upce0", "true");
+            barcodeParams.putString("decoder_ean13", "true");
+            barcodeParams.putString("decoder_code128", "true");
+            barcodeParams.putString("decoder_code39", "true");
+            barcodeParams.putString("illumination_mode", "torch");
+            barcodeParams.putString("aim_mode", "on");
+            barcodePlugin.putBundle("PARAM_LIST", barcodeParams);
+            pluginConfigList.add(barcodePlugin);
 
-            // Step 6: Activate Scan and Snap mode
-            activateScanAndSnapDataCapture();
+            // 2. WORKFLOW Plugin: Enabled with Scan and Snap
+            Bundle workflowPlugin = new Bundle();
+            workflowPlugin.putString("PLUGIN_NAME", "WORKFLOW");
+            workflowPlugin.putString("RESET_CONFIG", "false");
+            Bundle workflowParams = new Bundle();
+            workflowParams.putString("workflow_input_enabled", "true"); // Critical: Enable Workflow input
+            workflowParams.putString("selected_workflow_name", "scan_and_snap"); // Native AC670 Scan and Snap
+            workflowParams.putString("workflow_input_source", "1"); // 1 = Imager (AC670)
+            workflowPlugin.putBundle("PARAM_LIST", workflowParams);
+            pluginConfigList.add(workflowPlugin);
+
+            // 3. INTENT Output Plugin: Broadcast delivery
+            Bundle intentPlugin = new Bundle();
+            intentPlugin.putString("PLUGIN_NAME", "INTENT");
+            intentPlugin.putString("RESET_CONFIG", "false");
+            Bundle intentParams = new Bundle();
+            intentParams.putString("intent_output_enabled", "true");
+            intentParams.putString("intent_action", INTENT_ACTION);
+            intentParams.putString("intent_delivery", "2"); // 2 = Broadcast Intent
+            intentPlugin.putBundle("PARAM_LIST", intentParams);
+            pluginConfigList.add(intentPlugin);
+
+            // 4. KEYSTROKE Output Plugin: Disabled
+            Bundle keystrokePlugin = new Bundle();
+            keystrokePlugin.putString("PLUGIN_NAME", "KEYSTROKE");
+            keystrokePlugin.putString("RESET_CONFIG", "false");
+            Bundle keystrokeParams = new Bundle();
+            keystrokeParams.putString("keystroke_output_enabled", "false");
+            keystrokePlugin.putBundle("PARAM_LIST", keystrokeParams);
+            pluginConfigList.add(keystrokePlugin);
+
+            // Commit all plugins atomically
+            masterProfileConfig.putParcelableArrayList("PLUGIN_CONFIG", pluginConfigList);
+            sendDataWedgeSetConfig(masterProfileConfig);
+
+            // Step 2: Switch to Profile and set active Data Capture to WORKFLOW
+            new Handler(Looper.getMainLooper()).postDelayed(this::activateScanAndSnapDataCapture, 200);
 
         }, 300);
     }
 
-    private void configureOutputPlugins() {
-        Bundle profileConfig = new Bundle();
-        profileConfig.putString("PROFILE_NAME", PROFILE_NAME);
-        profileConfig.putString("PROFILE_ENABLED", "true");
-        profileConfig.putString("CONFIG_MODE", "UPDATE");
-
-        ArrayList<Bundle> pluginConfigList = new ArrayList<>();
-
-        // Intent Output Plugin
-        Bundle intentPlugin = new Bundle();
-        intentPlugin.putString("PLUGIN_NAME", "INTENT");
-        intentPlugin.putString("RESET_CONFIG", "true");
-        Bundle intentParams = new Bundle();
-        intentParams.putString("intent_output_enabled", "true");
-        intentParams.putString("intent_action", INTENT_ACTION);
-        intentParams.putString("intent_delivery", "2"); // 2 = Broadcast Intent
-        intentPlugin.putBundle("PARAM_LIST", intentParams);
-        pluginConfigList.add(intentPlugin);
-
-        // Keystroke Output Plugin (disabled)
-        Bundle keystrokePlugin = new Bundle();
-        keystrokePlugin.putString("PLUGIN_NAME", "KEYSTROKE");
-        keystrokePlugin.putString("RESET_CONFIG", "true");
-        Bundle keystrokeParams = new Bundle();
-        keystrokeParams.putString("keystroke_output_enabled", "false");
-        keystrokePlugin.putBundle("PARAM_LIST", keystrokeParams);
-        pluginConfigList.add(keystrokePlugin);
-
-        profileConfig.putParcelableArrayList("PLUGIN_CONFIG", pluginConfigList);
-        sendDataWedgeSetConfig(profileConfig);
-    }
-
-    /**
-     * Programs the AC670 hardware decoders for barcode capture in the Scan and Snap session
-     */
-    private void configureBarcodeDecoders() {
-        Bundle profileConfig = new Bundle();
-        profileConfig.putString("PROFILE_NAME", PROFILE_NAME);
-        profileConfig.putString("PROFILE_ENABLED", "true");
-        profileConfig.putString("CONFIG_MODE", "UPDATE");
-
-        Bundle barcodePlugin = new Bundle();
-        barcodePlugin.putString("PLUGIN_NAME", "BARCODE");
-        barcodePlugin.putString("RESET_CONFIG", "false");
-
-        Bundle barcodeParams = new Bundle();
-        barcodeParams.putString("barcode_input_enabled", "true"); // Enabled for Scan and Snap
-        barcodeParams.putString("scanner_selection", "auto");
-
-        // Airline baggage tag: Interleaved 2 of 5 locked to 10 digits
-        barcodeParams.putString("decoder_i2of5", "true");
-        barcodeParams.putString("decoder_i2of5_length1", "10");
-        barcodeParams.putString("decoder_i2of5_length2", "10");
-        barcodeParams.putString("decoder_i2of5_check_digit", "0");
-
-        // Standard test symbologies
-        barcodeParams.putString("decoder_upca", "true");
-        barcodeParams.putString("decoder_upce0", "true");
-        barcodeParams.putString("decoder_ean13", "true");
-        barcodeParams.putString("decoder_code128", "true");
-        barcodeParams.putString("decoder_code39", "true");
-
-        // AC670 Hardware Illumination and Green Aimer
-        barcodeParams.putString("illumination_mode", "torch");
-        barcodeParams.putString("aim_mode", "on");
-
-        barcodePlugin.putBundle("PARAM_LIST", barcodeParams);
-        ArrayList<Bundle> pluginList = new ArrayList<>();
-        pluginList.add(barcodePlugin);
-        profileConfig.putParcelableArrayList("PLUGIN_CONFIG", pluginList);
-
-        sendDataWedgeSetConfig(profileConfig);
-    }
-
-    /**
-     * Configures DataWedge Workflow Plugin with Scan and Snap (scan_and_snap)
-     * Specifically built for the AC670 color scan engine
-     */
-    private void configureScanAndSnapWorkflowPlugin() {
-        Bundle profileConfig = new Bundle();
-        profileConfig.putString("PROFILE_NAME", PROFILE_NAME);
-        profileConfig.putString("PROFILE_ENABLED", "true");
-        profileConfig.putString("CONFIG_MODE", "UPDATE");
-
-        Bundle workflowPlugin = new Bundle();
-        workflowPlugin.putString("PLUGIN_NAME", "WORKFLOW");
-        workflowPlugin.putString("RESET_CONFIG", "true");
-
-        Bundle workflowParams = new Bundle();
-        workflowParams.putString("workflow_input_enabled", "true");
-        workflowParams.putString("selected_workflow_name", "scan_and_snap"); // Native AC670 Scan and Snap
-        workflowParams.putString("workflow_input_source", "1"); // 1 = Imager (AC670)
-
-        workflowPlugin.putBundle("PARAM_LIST", workflowParams);
-
-        ArrayList<Bundle> pluginList = new ArrayList<>();
-        pluginList.add(workflowPlugin);
-        profileConfig.putParcelableArrayList("PLUGIN_CONFIG", pluginList);
-
-        sendDataWedgeSetConfig(profileConfig);
-    }
-
     private void activateScanAndSnapDataCapture() {
-        // Step 1: Switch Profile
+        // Switch to the profile
         Intent switchProfileIntent = new Intent();
         switchProfileIntent.setAction(DW_ACTION);
         switchProfileIntent.putExtra(DW_SWITCH_PROFILE, PROFILE_NAME);
         sendBroadcast(switchProfileIntent);
 
-        // Step 2: Switch runtime data capture to WORKFLOW / scan_and_snap
+        // Switch runtime data capture engine to WORKFLOW (scan_and_snap)
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             Intent switchDataCaptureIntent = new Intent();
             switchDataCaptureIntent.setAction(DW_ACTION);
