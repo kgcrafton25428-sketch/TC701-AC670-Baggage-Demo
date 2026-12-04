@@ -8,4 +8,6 @@
     <color name="white">#FFFFFFFF</color>
     <color name="zebra_dark">#222222</color>
     <color name="bg_light">#F5F5F5</color>
+    <color name="card_bg">#EAEAEA</color>
+    <color name="label_color">#555555</color>
 </resources>
