@@ -73,7 +73,10 @@ public class MainActivity extends AppCompatActivity {
         btnSaveImage = findViewById(R.id.btnSaveImage);
         btnSoftScan = findViewById(R.id.btnSoftScan);
 
-        // Create the profile using the sample app's workflow template
+        // Step 1: Verify Hardware Scan Engine (AC670 required for Scan and Snap)
+        verifyHardwareAndScanEngine();
+
+        // Step 2: Create or update DataWedge profile
         createProfile();
 
         // Soft Trigger button handler
@@ -93,6 +96,81 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /**
+     * Checks if the host device contains the Zebra AC670 color scan engine.
+     * If not, displays an alert dialog and persistent banner warning the user.
+     */
+    private void verifyHardwareAndScanEngine() {
+        Log.d(TAG, "Checking hardware scan engine...");
+
+        // Inspect Zebra system properties for AC670 scanner identification
+        String[] scannerProps = new String[]{
+                "ro.symbol.scanner",
+                "ro.boot.hardware.scanner",
+                "ro.device.scanner",
+                "ro.vendor.symbol.scanner",
+                "ro.boot.scanner"
+        };
+
+        for (String prop : scannerProps) {
+            String val = getSystemProperty(prop);
+            if (val != null && !val.trim().isEmpty()) {
+                Log.d(TAG, "Hardware property [" + prop + "] = " + val);
+                detectedScannerModel = val.trim();
+                if (val.toUpperCase(Locale.US).contains("AC670")) {
+                    isAC670Present = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * Reads Android system property via reflection and fallback shell exec.
+     */
+    private String getSystemProperty(String key) {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            Method get = c.getMethod("get", String.class, String.class);
+            return (String) get.invoke(c, key, "");
+        } catch (Exception ignored) {}
+
+        try {
+            Process process = Runtime.getRuntime().exec("getprop " + key);
+            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            String line = reader.readLine();
+            reader.close();
+            if (line != null) return line.trim();
+        } catch (Exception ignored) {}
+
+        return "";
+    }
+
+    /**
+     * Displays a prominent warning dialog when the device lacks the AC670 scan engine.
+     */
+    private void showHardwareIncompatibleDialog() {
+        tvHardwareWarningBanner.setVisibility(View.VISIBLE);
+        tvHardwareWarningBanner.setText(getString(R.string.hw_warning_banner) + " (Detected: " + detectedScannerModel + ")");
+
+        String message = String.format(Locale.US, getString(R.string.hw_warning_message),
+                Build.MANUFACTURER + " " + Build.MODEL, detectedScannerModel);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.hw_warning_title)
+                .setMessage(message)
+                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setCancelable(false)
+                .setPositiveButton(R.string.btn_proceed_anyway, (dialog, which) -> {
+                    dialog.dismiss();
+                    Toast.makeText(MainActivity.this, "Running in degraded mode without AC670", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton(R.string.btn_exit, (dialog, which) -> finish())
+                .show();
+    }
+
+
+    
     @Override
     protected void onResume() {
         super.onResume();
@@ -232,58 +310,89 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Translates DataWedge's numeric barcodetype / label type strings into human-readable symbology names.
+     * Translates DataWedge's numeric barcodetype, label_type, or string codes into human-readable symbology names.
      */
-    private String getSymbologyName(String barcodeType) {
-        if (barcodeType == null || barcodeType.isEmpty()) {
+    private String getSymbologyName(String barcodeType, String barcodeData) {
+        if (barcodeType == null || barcodeType.trim().isEmpty()) {
+            // If DataWedge did not report symbology type, infer from standard patterns
+            if (barcodeData != null && barcodeData.matches("^\\d{12}$")) {
+                return "UPC-A";
+            } else if (barcodeData != null && barcodeData.matches("^\\d{10}$")) {
+                return "Interleaved 2 of 5 (Baggage Tag)";
+            } else if (barcodeData != null && barcodeData.matches("^\\d{13}$")) {
+                return "EAN-13";
+            }
             return "Unknown";
         }
 
-        switch (barcodeType.trim()) {
+        String typeClean = barcodeType.trim().toUpperCase(Locale.US)
+                .replace("LABEL-TYPE-", "")
+                .replace("LABEL_TYPE_", "");
+
+        switch (typeClean) {
             case "1":
+            case "CODE39":
                 return "Code 39";
             case "2":
+            case "CODABAR":
                 return "Codabar";
             case "3":
+            case "CODE128":
                 return "Code 128";
             case "4":
+            case "D2OF5":
                 return "Discrete 2 of 5";
             case "5":
+            case "10":
+            case "I2OF5":
+            case "INTERLEAVED2OF5":
                 return "Interleaved 2 of 5";
             case "7":
+            case "EAN8":
                 return "EAN-8";
             case "8":
+            case "UPCA":
                 return "UPC-A";
             case "9":
-                return "UPC-E0";
-            case "10":
-                return "Interleaved 2 of 5";
+            case "UPCE":
+            case "UPCE0":
+                return "UPC-E";
             case "11":
+            case "EAN13":
                 return "EAN-13";
             case "12":
+            case "CODE11":
                 return "Code 11";
             case "14":
+            case "MSI":
                 return "MSI";
             case "19":
+            case "M2OF5":
                 return "Matrix 2 of 5";
             case "21":
+            case "PDF417":
                 return "PDF417";
             case "27":
+            case "DATAMATRIX":
                 return "Data Matrix";
             case "28":
+            case "QRCODE":
                 return "QR Code";
             case "36":
+            case "DATABAR":
+            case "GS1_DATABAR":
                 return "GS1 DataBar";
             case "72":
+            case "AZTEC":
                 return "Aztec";
             default:
-                // If DataWedge passes standard string labels (e.g., LABEL-TYPE-I2OF5)
-                if (barcodeType.startsWith("LABEL-TYPE-")) {
-                    return barcodeType.replace("LABEL-TYPE-", "");
+                if (typeClean.matches("^\\d+$")) {
+                    return "Type " + typeClean;
                 }
-                return "Type " + barcodeType;
+                return typeClean;
         }
     }
+
 
     /**
      * BroadcastReceiver listening for DataWedge intent delivery
