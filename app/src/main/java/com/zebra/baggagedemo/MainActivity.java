@@ -84,6 +84,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         // Display Zebra head logo safely in the Action Bar using AppCompatResources
+        // with explicit spacing between the logo and the title text
         if (getSupportActionBar() != null) {
             getSupportActionBar().setDisplayShowHomeEnabled(true);
             Drawable logoDrawable = AppCompatResources.getDrawable(this, R.drawable.ic_zebra_logo);
@@ -91,7 +92,6 @@ public class MainActivity extends AppCompatActivity {
                 getSupportActionBar().setLogo(logoDrawable);
             }
             getSupportActionBar().setDisplayUseLogoEnabled(true);
-
             // Non-breaking spaces ("\u00A0\u00A0 ") ensure a clean gap between the Zebra logo and title
             getSupportActionBar().setTitle("\u00A0\u00A0 " + getString(R.string.app_name));
         }
@@ -270,19 +270,31 @@ public class MainActivity extends AppCompatActivity {
         paramList.putString("workflow_name", "scan_and_snap");
         paramList.putString("workflow_input_source", "1");
 
-        // Barcode Tracker Module
+        // 3. Barcode Tracker Module
         Bundle paramSetContainerDecoderModule = new Bundle();
         paramSetContainerDecoderModule.putString("module", "BarcodeTrackerModule");
         Bundle moduleContainerDecoderModule = new Bundle();
         moduleContainerDecoderModule.putString("session_timeout", "16000");
         moduleContainerDecoderModule.putString("illumination", "torch");
-        moduleContainerDecoderModule.putString("decode_and_highlight_barcodes", "3"); // 3 = Decode and Highlight
+        moduleContainerDecoderModule.putString("decode_and_highlight", "3");
+        moduleContainerDecoderModule.putString("decode_and_highlight_barcodes", "3"); // 1=off, 2=highlight, 3=decode and highlight
 
-        // Enable Interleaved 2 of 5 in Workflow module params (10-digit airline baggage tags)
-        moduleContainerDecoderModule.putString("decoder_i2of5", "true");
-        moduleContainerDecoderModule.putString("decoder_i2of5_length1", "10");
-        moduleContainerDecoderModule.putString("decoder_i2of5_length2", "10");
-        moduleContainerDecoderModule.putString("decoder_i2of5_check_digit", "0");
+        // 4. Configure Barcode Rules / Allowed Symbologies (Decoders)
+        // DataWedge Workflow modules expect an ArrayList<String> passed to "report_barcode_decoders"
+        ArrayList<String> allowedSymbologies = new ArrayList<>();
+        allowedSymbologies.add("I2of5");
+        allowedSymbologies.add("Interleaved2of5");
+        allowedSymbologies.add("I2OF5");
+        allowedSymbologies.add("UpcA");
+        allowedSymbologies.add("UPCA");
+        allowedSymbologies.add("Code128");
+        allowedSymbologies.add("Code39");
+        allowedSymbologies.add("EAN13");
+
+        moduleContainerDecoderModule.putStringArrayList("report_barcode_decoders", allowedSymbologies);
+
+        // Pass module configuration in both module_info and module_params for maximum compatibility
+        paramSetContainerDecoderModule.putBundle("module_info", moduleContainerDecoderModule);
         paramSetContainerDecoderModule.putBundle("module_params", moduleContainerDecoderModule);
 
         // Data Processor Module (Enforces barcode decode requirement for color image capture)
@@ -291,12 +303,6 @@ public class MainActivity extends AppCompatActivity {
         paramSetDataProcessorModule.putString("module", "DataProcessorModule");
         Bundle moduleParamsDataProcessor = new Bundle();
         moduleParamsDataProcessor.putString("barcode_decode_options", "2"); // 2 = Mandatory decode required
-
-        moduleParamsDataProcessor.putString("decoder_i2of5", "true");
-        moduleParamsDataProcessor.putString("decoder_i2of5_length1", "10");
-        moduleParamsDataProcessor.putString("decoder_i2of5_length2", "10");
-        moduleParamsDataProcessor.putString("decoder_i2of5_check_digit", "0");
-                
         paramSetDataProcessorModule.putBundle("module_params", moduleParamsDataProcessor);
 
         // Feedback Module
@@ -349,7 +355,7 @@ public class MainActivity extends AppCompatActivity {
 
         bMain.putString("PROFILE_NAME", PROFILE_NAME);
         bMain.putString("PROFILE_ENABLED", "true");
-        bMain.putString("CONFIG_MODE", "CREATE_IF_NOT_EXIST");
+        bMain.putString("CONFIG_MODE", "OVERWRITE");
         bMain.putString("RESET_CONFIG", "true");
 
         Intent iSetConfig = new Intent();
@@ -359,7 +365,7 @@ public class MainActivity extends AppCompatActivity {
         iSetConfig.putExtra("SEND_RESULT", "COMPLETE_RESULT");
         iSetConfig.putExtra("COMMAND_IDENTIFIER", "CREATE_PROFILE");
         this.sendBroadcast(iSetConfig);
-        Log.d(TAG, "createProfile() broadcast sent for Scan and Snap");
+        Log.d(TAG, "createProfile() broadcast sent for Scan and Snap with report_barcode_decoders");
     }
 
     /**
@@ -751,6 +757,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
 
 
