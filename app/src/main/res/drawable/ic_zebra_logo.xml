@@ -1,41 +1,22 @@
-<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="32dp"
+<vector xmlns:android="http://schemas.google.com/apk/res/android"
+    android:width="28.7dp"
     android:height="32dp"
-    android:viewportWidth="100"
-    android:viewportHeight="100">
-    <!-- Stylized Zebra Head Silhouette & Stripes in White for DarkActionBar Visibility -->
-    <!-- Ear and Crest -->
+    android:viewportWidth="1561"
+    android:viewportHeight="1741">
     <path
-        android:fillColor="@color/white"
-        android:pathData="M38,12 L50,12 L44,24 L34,22 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2,782L2,954L788,1739L788,1567Z" />
     <path
-        android:fillColor="@color/white"
-        android:pathData="M48,22 L62,18 L54,32 L42,30 Z" />
-    <!-- Mane and Neck Stripes -->
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M912,650L1034,772L1035,1119L1157,1120L1165,1178L1190,1231L1235,1279L1287,1308L1338,1320L1393,1318L1446,1301L1490,1272L1516,1245L1541,1205L1556,1160L1560,1119L1402,965L1279,965L1278,1120L1156,1119L1156,895L1034,773L1208,772L1087,650Z" />
     <path
-        android:fillColor="@color/white"
-        android:pathData="M56,31 L74,26 L66,42 L50,39 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M789,527L789,1118L910,1117L910,649Z" />
     <path
-        android:fillColor="@color/white"
-        android:pathData="M64,41 L84,36 L76,54 L58,49 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M139,225L95,284L70,329L298,557L297,730L21,454L5,531L0,606L420,1032L420,506Z" />
     <path
-        android:fillColor="@color/white"
-        android:pathData="M72,53 L92,48 L84,68 L66,61 Z" />
-    <path
-        android:fillColor="@color/white"
-        android:pathData="M80,67 L96,62 L90,82 L74,75 Z" />
-    <!-- Facial Stripes & Muzzle -->
-    <path
-        android:fillColor="@color/white"
-        android:pathData="M26,32 L36,30 L46,48 L32,54 Z" />
-    <path
-        android:fillColor="@color/white"
-        android:pathData="M22,46 L30,44 L40,64 L28,68 Z" />
-    <path
-        android:fillColor="@color/white"
-        android:pathData="M14,60 L24,58 L32,76 L20,80 Z" />
-    <path
-        android:fillColor="@color/white"
-        android:pathData="M8,74 L18,72 L22,86 L10,88 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M328,70L226,138L543,454L543,1148L788,1393L788,1221L665,1098L666,525L963,525L841,403L691,402L730,393L774,372L836,310L857,266L866,226L866,177L855,132L825,78L782,37L722,8L666,1L665,403Z" />
 </vector>
+
