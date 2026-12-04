@@ -283,12 +283,20 @@ public class MainActivity extends AppCompatActivity {
         // DataWedge Workflow modules expect an ArrayList<String> passed to "report_barcode_decoders"
         ArrayList<String> allowedSymbologies = new ArrayList<>();
         allowedSymbologies.add("I2of5");
+        allowedSymbologies.add("Interleaved2of5");
+        allowedSymbologies.add("Interleaved 2 of 5");
+        allowedSymbologies.add("I2OF5");
         allowedSymbologies.add("UpcA");
         allowedSymbologies.add("Code128");
         allowedSymbologies.add("Code39");
         allowedSymbologies.add("EAN13");
 
         moduleContainerDecoderModule.putStringArrayList("report_barcode_decoders", allowedSymbologies);
+
+        // Baggage tag length parameters (10 digits)
+        moduleContainerDecoderModule.putString("decoder_i2of5_length1", "10");
+        moduleContainerDecoderModule.putString("decoder_i2of5_length2", "10");
+
         paramSetContainerDecoderModule.putBundle("module_params", moduleContainerDecoderModule);
 
         // Data Processor Module (Enforces barcode decode requirement for color image capture)
@@ -395,6 +403,7 @@ public class MainActivity extends AppCompatActivity {
             case "D2OF5":
                 return "Discrete 2 of 5";
             case "5":
+            case "6":
             case "10":
             case "I2OF5":
             case "INTERLEAVED2OF5":
@@ -751,3 +760,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
