@@ -3,9 +3,13 @@
     package="com.zebra.baggagedemo">
 
     <!-- 
-      CRITICAL FOR ANDROID 11+ / ANDROID 15 (TC701):
-      Allows the application to interact with DataWedge's ContentProvider
-      to fetch captured high-resolution image blobs across processes.
+      REQUIRED: Grants permission to query DataWedge's ContentProvider
+      (content://com.symbol.datawedge.decode/...) to fetch captured images.
+    -->
+    <uses-permission android:name="com.symbol.datawedge.permission.contentprovider" />
+
+    <!-- 
+      Allows Android 11+ package visibility to query the DataWedge package
     -->
     <queries>
         <package android:name="com.symbol.datawedge" />
