@@ -8,7 +8,10 @@ import android.content.IntentFilter;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageFormat;
 import android.graphics.Matrix;
+import android.graphics.Rect;
+import android.graphics.YuvImage;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,6 +30,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -225,8 +229,7 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Handles Scan and Snap output from DataWedge.
-     * Comprehensive extractor supporting Workflow Bundle lists, JSON strings,
-     * ContentProvider URIs, and direct barcode extras.
+     * Parses the workflow JSON payload and processes both the barcode and the color image.
      */
     private void handleDataWedgeIntent(Intent intent) {
         boolean dataProcessed = false;
@@ -245,77 +248,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         // =========================================================================
-        // Path 1: Workflow Data delivered as an ArrayList of Bundles
-        // (Standard DataWedge Workflow output format for Scan and Snap)
+        // Primary Path: Workflow Data delivered as a JSON String in extra "com.symbol.datawedge.data"
         // =========================================================================
-        ArrayList<Bundle> workflowBundles = null;
-        if (extras.containsKey("com.symbol.datawedge.workflow_data")) {
-            workflowBundles = extras.getParcelableArrayList("com.symbol.datawedge.workflow_data");
-        } else if (extras.containsKey("com.symbol.datawedge.data") && extras.get("com.symbol.datawedge.data") instanceof ArrayList) {
-            workflowBundles = extras.getParcelableArrayList("com.symbol.datawedge.data");
-        }
-
-        if (workflowBundles != null && !workflowBundles.isEmpty()) {
-            Log.d(TAG, "Processing Workflow Bundle list (size=" + workflowBundles.size() + ")");
-            StringBuilder barcodesBuilder = new StringBuilder();
-
-            for (Bundle itemBundle : workflowBundles) {
-                // Check for barcode string
-                String barcode = null;
-                if (itemBundle.containsKey("data")) {
-                    barcode = itemBundle.getString("data");
-                } else if (itemBundle.containsKey("string_data")) {
-                    barcode = itemBundle.getString("string_data");
-                }
-
-                if (barcode != null && !barcode.isEmpty()) {
-                    String symbology = itemBundle.getString("label_type", "");
-                    lastDecodedBarcode = barcode;
-                    barcodesBuilder.append(barcode);
-                    if (!symbology.isEmpty()) {
-                        barcodesBuilder.append(" (").append(symbology).append(")");
-                    }
-                    barcodesBuilder.append("\n");
-                    dataProcessed = true;
-                }
-
-                // Check for image URI (ContentProvider delivery)
-                if (itemBundle.containsKey("uri")) {
-                    String uriString = itemBundle.getString("uri");
-                    int orientation = itemBundle.getInt("orientation", 0);
-                    Log.d(TAG, "Workflow image URI: " + uriString);
-                    Bitmap bmp = fetchImageFromDataWedgeUri(uriString, orientation);
-                    if (bmp != null) {
-                        lastCapturedBitmap = bmp;
-                        ivBagPhoto.setImageBitmap(bmp);
-                        btnSaveImage.setEnabled(true);
-                        dataProcessed = true;
-                    }
-                }
-                // Check for direct image byte array
-                else if (itemBundle.containsKey("raw_data")) {
-                    byte[] rawBytes = itemBundle.getByteArray("raw_data");
-                    if (rawBytes != null && rawBytes.length > 0) {
-                        Bitmap bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length);
-                        if (bmp != null) {
-                            lastCapturedBitmap = bmp;
-                            ivBagPhoto.setImageBitmap(bmp);
-                            btnSaveImage.setEnabled(true);
-                            dataProcessed = true;
-                        }
-                    }
-                }
-            }
-
-            if (barcodesBuilder.length() > 0) {
-                tvBarcodeData.setText("Bag Tag: " + barcodesBuilder.toString().trim());
-            }
-        }
-
-        // =========================================================================
-        // Path 2: Workflow Data delivered as a JSON String
-        // =========================================================================
-        if (!dataProcessed && extras.containsKey("com.symbol.datawedge.data") && extras.get("com.symbol.datawedge.data") instanceof String) {
+        if (extras.containsKey("com.symbol.datawedge.data") && extras.get("com.symbol.datawedge.data") instanceof String) {
             String jsonData = extras.getString("com.symbol.datawedge.data");
             Log.d(TAG, "Processing Workflow JSON String: " + jsonData);
 
@@ -327,6 +262,7 @@ public class MainActivity extends AppCompatActivity {
                     for (int i = 0; i < jsonArray.length(); i++) {
                         JSONObject workflowObj = jsonArray.getJSONObject(i);
 
+                        // --- 1. Barcode Decoding Item ---
                         if (workflowObj.has("string_data") || workflowObj.has("data")) {
                             String barcode = workflowObj.optString("string_data", workflowObj.optString("data", ""));
                             String symbology = workflowObj.optString("barcodetype", workflowObj.optString("label_type", ""));
@@ -334,32 +270,38 @@ public class MainActivity extends AppCompatActivity {
                                 lastDecodedBarcode = barcode;
                                 barcodesBuilder.append(barcode);
                                 if (!symbology.isEmpty()) {
-                                    barcodesBuilder.append(" (").append(symbology).append(")");
+                                    barcodesBuilder.append(" (Symbology: ").append(symbology).append(")");
                                 }
                                 barcodesBuilder.append("\n");
                                 dataProcessed = true;
                             }
                         }
 
-                        if (workflowObj.has("uri")) {
-                            String uriString = workflowObj.getString("uri");
-                            int orientation = workflowObj.optInt("orientation", 0);
-                            Bitmap bmp = fetchImageFromDataWedgeUri(uriString, orientation);
-                            if (bmp != null) {
-                                lastCapturedBitmap = bmp;
-                                ivBagPhoto.setImageBitmap(bmp);
-                                btnSaveImage.setEnabled(true);
-                                dataProcessed = true;
+                        // --- 2. Color Image Item (distinguished by imageformat, width, height) ---
+                        if (workflowObj.has("imageformat") || workflowObj.has("width") || workflowObj.has("height")) {
+                            String format = workflowObj.optString("imageformat", "YUV");
+                            int width = Integer.parseInt(workflowObj.optString("width", "2048"));
+                            int height = Integer.parseInt(workflowObj.optString("height", "1280"));
+                            int orientation = Integer.parseInt(workflowObj.optString("orientation", "0"));
+                            int stride = Integer.parseInt(workflowObj.optString("stride", String.valueOf(width)));
+                            String uriString = workflowObj.optString("uri", "");
+
+                            Log.d(TAG, "Found Image item: format=" + format + ", " + width + "x" + height + ", uri=" + uriString);
+
+                            Bitmap bmp = null;
+                            if (!uriString.isEmpty()) {
+                                bmp = fetchImageFromDataWedgeUri(uriString, format, width, height, stride, orientation);
+                            } else if (workflowObj.has("byte_data")) {
+                                byte[] rawBytes = Base64.decode(workflowObj.getString("byte_data"), Base64.DEFAULT);
+                                bmp = decodeRawBytesToBitmap(rawBytes, format, width, height, stride, orientation);
                             }
-                        } else if (workflowObj.has("byte_data")) {
-                            String base64Data = workflowObj.getString("byte_data");
-                            byte[] decodedBytes = Base64.decode(base64Data, Base64.DEFAULT);
-                            Bitmap bmp = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.length);
+
                             if (bmp != null) {
                                 lastCapturedBitmap = bmp;
                                 ivBagPhoto.setImageBitmap(bmp);
                                 btnSaveImage.setEnabled(true);
                                 dataProcessed = true;
+                                Log.d(TAG, "Image successfully loaded and displayed in ImageView");
                             }
                         }
                     }
@@ -374,7 +316,56 @@ public class MainActivity extends AppCompatActivity {
         }
 
         // =========================================================================
-        // Path 3: Direct Barcode / ContentProvider fallbacks
+        // Secondary Path: Workflow Data delivered as an ArrayList of Bundles
+        // =========================================================================
+        if (!dataProcessed) {
+            ArrayList<Bundle> workflowBundles = null;
+            if (extras.containsKey("com.symbol.datawedge.workflow_data")) {
+                workflowBundles = extras.getParcelableArrayList("com.symbol.datawedge.workflow_data");
+            } else if (extras.containsKey("com.symbol.datawedge.data") && extras.get("com.symbol.datawedge.data") instanceof ArrayList) {
+                workflowBundles = extras.getParcelableArrayList("com.symbol.datawedge.data");
+            }
+
+            if (workflowBundles != null && !workflowBundles.isEmpty()) {
+                Log.d(TAG, "Processing Workflow Bundle list (size=" + workflowBundles.size() + ")");
+                for (Bundle itemBundle : workflowBundles) {
+                    if (itemBundle.containsKey("string_data") || itemBundle.containsKey("data")) {
+                        String barcode = itemBundle.getString("string_data", itemBundle.getString("data", ""));
+                        if (!barcode.isEmpty()) {
+                            lastDecodedBarcode = barcode;
+                            tvBarcodeData.setText("Bag Tag: " + barcode);
+                            dataProcessed = true;
+                        }
+                    }
+
+                    if (itemBundle.containsKey("imageformat") || itemBundle.containsKey("width")) {
+                        String format = itemBundle.getString("imageformat", "YUV");
+                        int width = itemBundle.getInt("width", 2048);
+                        int height = itemBundle.getInt("height", 1280);
+                        int orientation = itemBundle.getInt("orientation", 0);
+                        int stride = itemBundle.getInt("stride", width);
+                        String uriString = itemBundle.getString("uri", "");
+
+                        Bitmap bmp = null;
+                        if (!uriString.isEmpty()) {
+                            bmp = fetchImageFromDataWedgeUri(uriString, format, width, height, stride, orientation);
+                        } else if (itemBundle.containsKey("raw_data")) {
+                            bmp = decodeRawBytesToBitmap(itemBundle.getByteArray("raw_data"), format, width, height, stride, orientation);
+                        }
+
+                        if (bmp != null) {
+                            lastCapturedBitmap = bmp;
+                            ivBagPhoto.setImageBitmap(bmp);
+                            btnSaveImage.setEnabled(true);
+                            dataProcessed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // =========================================================================
+        // Fallback: Direct Barcode extras
         // =========================================================================
         if (extras.containsKey("com.symbol.datawedge.data_string")) {
             String barcode = extras.getString("com.symbol.datawedge.data_string");
@@ -387,19 +378,6 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        if (extras.containsKey("com.symbol.datawedge.image_data")) {
-            byte[] imageBytes = extras.getByteArray("com.symbol.datawedge.image_data");
-            if (imageBytes != null && imageBytes.length > 0) {
-                Bitmap bmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
-                if (bmp != null) {
-                    lastCapturedBitmap = bmp;
-                    ivBagPhoto.setImageBitmap(bmp);
-                    btnSaveImage.setEnabled(true);
-                    dataProcessed = true;
-                }
-            }
-        }
-
         if (dataProcessed) {
             Toast.makeText(this, "Scan & Snap received!", Toast.LENGTH_SHORT).show();
         } else {
@@ -408,50 +386,102 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Reconstructs full JPEG Bitmap from DataWedge ContentProvider URI chunks
+     * Reads raw image bytes from DataWedge's ContentProvider URI and converts them into a Bitmap.
      */
-    private Bitmap fetchImageFromDataWedgeUri(String uriString, int orientation) {
+    private Bitmap fetchImageFromDataWedgeUri(String uriString, String format, int width, int height, int stride, int orientation) {
         try {
-            Cursor cursor = getContentResolver().query(Uri.parse(uriString), null, null, null, null);
+            Uri contentUri = Uri.parse(uriString);
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
 
-            if (cursor != null && cursor.moveToFirst()) {
-                int dataIdx = cursor.getColumnIndex("raw_data");
-                int nextUriIdx = cursor.getColumnIndex("next_data_uri");
-
-                do {
-                    if (dataIdx != -1) {
-                        baos.write(cursor.getBlob(dataIdx));
+            // Try standard InputStream first
+            try (InputStream in = getContentResolver().openInputStream(contentUri)) {
+                if (in != null) {
+                    byte[] buffer = new byte[8192];
+                    int len;
+                    while ((len = in.read(buffer)) != -1) {
+                        baos.write(buffer, 0, len);
                     }
-                    String nextUri = (nextUriIdx != -1) ? cursor.getString(nextUriIdx) : null;
-                    cursor.close();
-
-                    if (nextUri == null || nextUri.isEmpty()) {
-                        break;
-                    }
-                    cursor = getContentResolver().query(Uri.parse(nextUri), null, null, null, null);
-                } while (cursor != null && cursor.moveToFirst());
+                }
+            } catch (Exception streamEx) {
+                Log.d(TAG, "openInputStream not supported for this URI; falling back to Cursor query: " + streamEx.getMessage());
             }
 
-            byte[] imageBytes = baos.toByteArray();
-            if (imageBytes.length == 0) {
+            // Fallback to Cursor query if stream was empty
+            if (baos.size() == 0) {
+                Cursor cursor = getContentResolver().query(contentUri, null, null, null, null);
+                if (cursor != null && cursor.moveToFirst()) {
+                    int dataIdx = cursor.getColumnIndex("raw_data");
+                    if (dataIdx == -1) dataIdx = cursor.getColumnIndex("data");
+
+                    int nextUriIdx = cursor.getColumnIndex("next_data_uri");
+
+                    do {
+                        if (dataIdx != -1) {
+                            byte[] chunk = cursor.getBlob(dataIdx);
+                            if (chunk != null) baos.write(chunk);
+                        }
+                        String nextUri = (nextUriIdx != -1) ? cursor.getString(nextUriIdx) : null;
+                        cursor.close();
+
+                        if (nextUri == null || nextUri.isEmpty()) {
+                            break;
+                        }
+                        cursor = getContentResolver().query(Uri.parse(nextUri), null, null, null, null);
+                    } while (cursor != null && cursor.moveToFirst());
+                }
+            }
+
+            byte[] rawBytes = baos.toByteArray();
+            Log.d(TAG, "Total bytes read from ContentProvider: " + rawBytes.length);
+
+            if (rawBytes.length == 0) {
                 Log.w(TAG, "ContentProvider returned 0 bytes for URI: " + uriString);
                 return null;
             }
 
-            Bitmap rawBitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
-
-            if (orientation != 0 && rawBitmap != null) {
-                Matrix matrix = new Matrix();
-                matrix.postRotate(orientation);
-                return Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.getWidth(), rawBitmap.getHeight(), matrix, true);
-            }
-            return rawBitmap;
+            return decodeRawBytesToBitmap(rawBytes, format, width, height, stride, orientation);
 
         } catch (Exception e) {
-            Log.e(TAG, "Failed reading image from DataWedge URI", e);
+            Log.e(TAG, "Failed reading image from DataWedge URI: " + uriString, e);
             return null;
         }
+    }
+
+    /**
+     * Decodes raw sensor bytes (handling both compressed JPEG and uncompressed YUV / NV21) into a Bitmap.
+     */
+    private Bitmap decodeRawBytesToBitmap(byte[] rawBytes, String format, int width, int height, int stride, int orientation) {
+        if (rawBytes == null || rawBytes.length == 0) return null;
+
+        Bitmap bitmap = null;
+
+        // If the format is YUV (standard from AC670 sensor: 2048x1280 YUV420/NV21)
+        if ("YUV".equalsIgnoreCase(format)) {
+            try {
+                Log.d(TAG, "Converting YUV buffer (" + rawBytes.length + " bytes) to JPEG Bitmap (" + width + "x" + height + ")");
+                YuvImage yuvImage = new YuvImage(rawBytes, ImageFormat.NV21, width, height, new int[]{stride, stride});
+                ByteArrayOutputStream jpegOut = new ByteArrayOutputStream();
+                yuvImage.compressToJpeg(new Rect(0, 0, width, height), 90, jpegOut);
+                byte[] jpegBytes = jpegOut.toByteArray();
+                bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length);
+            } catch (Exception yuvEx) {
+                Log.e(TAG, "YuvImage conversion failed, trying standard decoder", yuvEx);
+            }
+        }
+
+        // Standard JPEG/PNG fallback
+        if (bitmap == null) {
+            bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length);
+        }
+
+        // Handle image rotation if needed
+        if (bitmap != null && orientation != 0) {
+            Matrix matrix = new Matrix();
+            matrix.postRotate(orientation);
+            bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+        }
+
+        return bitmap;
     }
 
     /**
