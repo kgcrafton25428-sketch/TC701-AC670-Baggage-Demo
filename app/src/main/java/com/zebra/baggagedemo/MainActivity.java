@@ -91,6 +91,9 @@ public class MainActivity extends AppCompatActivity {
                 getSupportActionBar().setLogo(logoDrawable);
             }
             getSupportActionBar().setDisplayUseLogoEnabled(true);
+
+            // Non-breaking spaces ("\u00A0\u00A0 ") ensure a clean gap between the Zebra logo and title
+            getSupportActionBar().setTitle("\u00A0\u00A0 " + getString(R.string.app_name));
         }
 
         tvHardwareWarningBanner = findViewById(R.id.tvHardwareWarningBanner);
