@@ -21,6 +21,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcelable;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
@@ -51,6 +52,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -63,6 +65,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String DW_ACTION = "com.symbol.datawedge.api.ACTION";
     private static final String DW_PACKAGE = "com.symbol.datawedge";
     private static final String DW_RESULT_ACTION = "com.symbol.datawedge.api.RESULT_ACTION";
+    private static final String DW_ENUMERATED_SCANNER_LIST_ACTION = "com.symbol.datawedge.api.ACTION_ENUMERATEDSCANNERLIST";
     private static final String DW_SWITCH_PROFILE = "com.symbol.datawedge.api.SWITCH_TO_PROFILE";
     private static final String INTENT_ACTION = "com.zebra.baggagedemo.ACTION";
 
@@ -83,6 +86,7 @@ public class MainActivity extends AppCompatActivity {
     // Hardware State
     private boolean isAC670Present = false;
     private String detectedScannerModel = "Unknown";
+    private boolean isReceiverRegistered = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -109,10 +113,13 @@ public class MainActivity extends AppCompatActivity {
             retrieveProfileConfig();
         });
 
+        // Register scan and result receiver early in onCreate so responses are never missed
+        registerScanReceiverSafely();
+
         // Step 1: Strictly verify physical presence of AC670 color scan engine
         verifyHardwareAndScanEngine();
 
-        // Step 2: Create or update DataWedge profile and query GET_CONFIG
+        // Step 2: Create or update DataWedge profile (GET_CONFIG will run automatically onResume)
         createProfile();
 
         // Soft Trigger button handler
@@ -377,21 +384,28 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    private synchronized void registerScanReceiverSafely() {
+        if (!isReceiverRegistered) {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(INTENT_ACTION);
+            filter.addAction(DW_RESULT_ACTION);
+            filter.addAction(DW_ENUMERATED_SCANNER_LIST_ACTION);
+            filter.addCategory(Intent.CATEGORY_DEFAULT);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(scanReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(scanReceiver, filter);
+            }
+            isReceiverRegistered = true;
+            Log.d(TAG, "scanReceiver registered for DATA, RESULT_ACTION, and ENUMERATED_SCANNER_LIST");
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
-
-        // Register broadcast receiver with both Data Delivery Action and API Result Action
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(INTENT_ACTION);
-        filter.addAction(DW_RESULT_ACTION);
-        filter.addCategory(Intent.CATEGORY_DEFAULT);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(scanReceiver, filter, Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(scanReceiver, filter);
-        }
+        registerScanReceiverSafely();
 
         // Switch to the profile
         Intent switchProfileIntent = new Intent();
@@ -400,16 +414,25 @@ public class MainActivity extends AppCompatActivity {
         switchProfileIntent.putExtra(DW_SWITCH_PROFILE, PROFILE_NAME);
         sendBroadcast(switchProfileIntent);
 
-        // Always query and dump GET_CONFIG 350ms after resuming so any changes made in DataWedge UI are logged immediately
-        new Handler(Looper.getMainLooper()).postDelayed(this::retrieveProfileConfig, 350);
+        // Query and dump GET_CONFIG 400ms after resuming so any changes made in DataWedge UI are logged cleanly
+        new Handler(Looper.getMainLooper()).postDelayed(this::retrieveProfileConfig, 400);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        try {
-            unregisterReceiver(scanReceiver);
-        } catch (Exception ignored) {}
+        // Keep receiver alive for activity lifecycle transitions or unregister safely on destroy
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (isReceiverRegistered) {
+            try {
+                unregisterReceiver(scanReceiver);
+                isReceiverRegistered = false;
+            } catch (Exception ignored) {}
+        }
     }
 
     /**
@@ -531,9 +554,6 @@ public class MainActivity extends AppCompatActivity {
         iSetConfig.putExtra("COMMAND_IDENTIFIER", "CREATE_PROFILE");
         this.sendBroadcast(iSetConfig);
         Log.d(TAG, "createProfile() broadcast sent with WORKFLOW (including BarcodeDecoderModule) + INTENT");
-
-        // Query DataWedge's GET_CONFIG 500ms after creation to retrieve all settings and write them to Logcat
-        new Handler(Looper.getMainLooper()).postDelayed(this::retrieveProfileConfig, 500);
     }
 
     /**
@@ -696,7 +716,7 @@ public class MainActivity extends AppCompatActivity {
             String action = intent.getAction();
             Log.d(TAG, "Broadcast received: action=" + action);
 
-            if (DW_RESULT_ACTION.equals(action)) {
+            if (DW_RESULT_ACTION.equals(action) || DW_ENUMERATED_SCANNER_LIST_ACTION.equals(action)) {
                 handleDataWedgeResult(intent);
             } else if (INTENT_ACTION.equals(action)) {
                 handleDataWedgeIntent(intent);
@@ -711,35 +731,94 @@ public class MainActivity extends AppCompatActivity {
         Bundle extras = intent.getExtras();
         if (extras == null) return;
 
-        String command = extras.getString("COMMAND", "");
-        String commandId = extras.getString("COMMAND_IDENTIFIER", "");
-        String result = extras.getString("RESULT", "");
+        // Diagnostic log: Print all incoming result keys and their runtime types
+        Set<String> keys = extras.keySet();
+        for (String k : keys) {
+            Object v = extras.get(k);
+            Log.d(TAG, "Result Extra [" + k + "] type=" + (v != null ? v.getClass().getSimpleName() : "null") + " val=" + v);
+        }
+
+        String command = extras.getString("com.symbol.datawedge.api.COMMAND", extras.getString("COMMAND", ""));
+        String commandId = extras.getString("com.symbol.datawedge.api.COMMAND_IDENTIFIER", extras.getString("COMMAND_IDENTIFIER", ""));
+        String result = extras.getString("com.symbol.datawedge.api.RESULT", extras.getString("RESULT", ""));
         Log.d(TAG, "DataWedge API Result: command=" + command + ", id=" + commandId + ", result=" + result);
 
-        // Check for ENUMERATE_SCANNERS result
-        if (extras.containsKey("com.symbol.datawedge.api.RESULT_SCANNER_LIST")) {
-            ArrayList<Bundle> scannerList = extras.getParcelableArrayList("com.symbol.datawedge.api.RESULT_SCANNER_LIST");
-            if (scannerList != null) {
-                Log.d(TAG, "ENUMERATE_SCANNERS returned " + scannerList.size() + " scanners:");
-                for (int i = 0; i < scannerList.size(); i++) {
-                    Bundle scannerBundle = scannerList.get(i);
-                    String name = scannerBundle.getString("SCANNER_NAME", "");
-                    String id = scannerBundle.getString("SCANNER_IDENTIFIER", "");
-                    int index = scannerBundle.getInt("SCANNER_INDEX", -1);
-                    boolean connected = scannerBundle.getBoolean("SCANNER_CONNECTION_STATE", false);
-                    Log.d(TAG, "Scanner #" + i + ": Name=[" + name + "], ID=[" + id + "], Index=" + index + ", Connected=" + connected);
+        // Check for ENUMERATE_SCANNERS result across all polymorphic types
+        boolean foundScannerList = false;
+        List<String> detectedScanners = new ArrayList<>();
 
-                    if (name.toUpperCase(Locale.US).contains("AC670") || id.toUpperCase(Locale.US).contains("AC670")) {
-                        isAC670Present = true;
-                        detectedScannerModel = name.isEmpty() ? id : name;
+        if (extras.containsKey("com.symbol.datawedge.api.RESULT_SCANNER_LIST") || extras.containsKey("RESULT_SCANNER_LIST")) {
+            foundScannerList = true;
+            Object rawList = extras.get("com.symbol.datawedge.api.RESULT_SCANNER_LIST");
+            if (rawList == null) rawList = extras.get("RESULT_SCANNER_LIST");
+
+            if (rawList instanceof ArrayList) {
+                ArrayList<?> list = (ArrayList<?>) rawList;
+                for (int i = 0; i < list.size(); i++) {
+                    Object item = list.get(i);
+                    if (item instanceof Bundle) {
+                        Bundle b = (Bundle) item;
+                        String name = b.getString("SCANNER_NAME", "");
+                        String id = b.getString("SCANNER_IDENTIFIER", "");
+                        int index = b.getInt("SCANNER_INDEX", -1);
+                        boolean connected = b.getBoolean("SCANNER_CONNECTION_STATE", false);
+                        String entry = (name.isEmpty() ? id : name) + " (id=" + id + ", idx=" + index + ", connected=" + connected + ")";
+                        detectedScanners.add(entry);
+                        Log.d(TAG, "Scanner #" + i + " [Bundle]: " + entry);
+
+                        if (name.toUpperCase(Locale.US).contains("AC670") || id.toUpperCase(Locale.US).contains("AC670")) {
+                            isAC670Present = true;
+                            detectedScannerModel = name.isEmpty() ? id : name;
+                        }
+                    } else if (item != null) {
+                        String name = item.toString();
+                        detectedScanners.add(name);
+                        Log.d(TAG, "Scanner #" + i + " [String]: " + name);
+                        if (name.toUpperCase(Locale.US).contains("AC670")) {
+                            isAC670Present = true;
+                            detectedScannerModel = name;
+                        }
                     }
                 }
+            } else if (rawList instanceof String[]) {
+                String[] arr = (String[]) rawList;
+                for (int i = 0; i < arr.length; i++) {
+                    String name = arr[i];
+                    detectedScanners.add(name);
+                    Log.d(TAG, "Scanner #" + i + " [StringArray]: " + name);
+                    if (name != null && name.toUpperCase(Locale.US).contains("AC670")) {
+                        isAC670Present = true;
+                        detectedScannerModel = name;
+                    }
+                }
+            } else if (rawList instanceof Parcelable[]) {
+                Parcelable[] arr = (Parcelable[]) rawList;
+                for (int i = 0; i < arr.length; i++) {
+                    if (arr[i] instanceof Bundle) {
+                        Bundle b = (Bundle) arr[i];
+                        String name = b.getString("SCANNER_NAME", "");
+                        String id = b.getString("SCANNER_IDENTIFIER", "");
+                        String entry = name.isEmpty() ? id : name;
+                        detectedScanners.add(entry);
+                        Log.d(TAG, "Scanner #" + i + " [ParcelableBundle]: " + entry);
+                        if (entry.toUpperCase(Locale.US).contains("AC670")) {
+                            isAC670Present = true;
+                            detectedScannerModel = entry;
+                        }
+                    }
+                }
+            }
+        }
 
-                if (isAC670Present) {
-                    Log.d(TAG, "AC670 scan engine verified via DataWedge (" + detectedScannerModel + "). Proceeding.");
-                    tvHardwareWarningBanner.setVisibility(View.GONE);
-                } else if (!isFinishing()) {
-                    Log.e(TAG, "AC670 scan engine NOT detected in DataWedge scanner list! Found: " + detectedScannerModel);
+        if (foundScannerList) {
+            Log.d(TAG, "Total Scanners Evaluated from DataWedge: " + detectedScanners.size());
+            if (isAC670Present) {
+                Log.d(TAG, "AC670 scan engine verified via DataWedge (" + detectedScannerModel + "). Proceeding.");
+                tvHardwareWarningBanner.setVisibility(View.GONE);
+            } else {
+                Log.e(TAG, "AC670 scan engine NOT detected in DataWedge scanner list! Scanners: " + detectedScanners);
+                detectedScannerModel = detectedScanners.isEmpty() ? "None reported" : detectedScanners.get(0);
+                if (!isFinishing()) {
                     showHardwareIncompatibleDialog();
                 }
             }
