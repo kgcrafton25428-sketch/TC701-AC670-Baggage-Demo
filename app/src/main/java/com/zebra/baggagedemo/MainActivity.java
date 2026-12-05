@@ -254,6 +254,44 @@ public class MainActivity extends AppCompatActivity {
      * architecture, adapted specifically for "scan_and_snap" on the AC670 imager.
      */
     void createProfile() {
+
+    // =========================================================================
+    // STEP 1: Configure Scanner Decoders (BARCODE plugin disabled)
+    // =========================================================================
+    Bundle bMainBarcode = new Bundle();
+    bMainBarcode.putString("PROFILE_NAME", PROFILE_NAME);
+    bMainBarcode.putString("CONFIG_MODE", "CREATE_IF_NOT_EXIST");
+
+    Bundle bConfigBarcode = new Bundle();
+    bConfigBarcode.putString("PLUGIN_NAME", "BARCODE");
+    bConfigBarcode.putString("RESET_CONFIG", "false");
+
+    Bundle bParamsBarcode = new Bundle();
+    // Keep Barcode input disabled so it doesn't conflict with Workflow
+    bParamsBarcode.putString("barcode_input_enabled", "false");
+    bParamsBarcode.putString("scanner_selection", "auto");
+    
+    // Enable Interleaved 2 of 5 and set exact length
+    bParamsBarcode.putString("decoder_i2of5", "true");
+    bParamsBarcode.putString("decoder_i2of5_length1", "10");
+    bParamsBarcode.putString("decoder_i2of5_length2", "10");
+
+    bConfigBarcode.putBundle("PARAM_LIST", bParamsBarcode);
+
+    ArrayList<Bundle> barcodePluginList = new ArrayList<>();
+    barcodePluginList.add(bConfigBarcode);
+    bMainBarcode.putParcelableArrayList("PLUGIN_CONFIG", barcodePluginList);
+
+    Intent intentBarcode = new Intent();
+    intentBarcode.setAction("com.symbol.datawedge.api.ACTION");
+    intentBarcode.setPackage("com.symbol.datawedge");
+    intentBarcode.putExtra("com.symbol.datawedge.api.SET_CONFIG", bMainBarcode);
+    sendBroadcast(intentBarcode);
+
+
+
+
+        
         Bundle bMain = new Bundle();
         Bundle bConfigWorkflow = new Bundle();
         ArrayList<Bundle> bundlePluginConfig = new ArrayList<>();
