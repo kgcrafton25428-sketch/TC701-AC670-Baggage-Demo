@@ -3,15 +3,16 @@ package com.zebra.baggagedemo;
 import android.content.BroadcastReceiver;
 import android.content.ContentValues;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.Matrix;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.YuvImage;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -23,9 +24,10 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
-import android.view.MenuItem;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -88,25 +90,8 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // Display Zebra head logo safely in the Action Bar using AppCompatResources
-        // with explicit spacing between the logo and the title text
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayShowHomeEnabled(true);
-            getSupportActionBar().setHomeButtonEnabled(true); // Allows clicking the logo/home icon
-            Drawable logoDrawable = AppCompatResources.getDrawable(this, R.drawable.ic_zebra_logo);
-            if (logoDrawable != null) {
-                getSupportActionBar().setLogo(logoDrawable);
-            }
-            getSupportActionBar().setDisplayUseLogoEnabled(true);
-            // Non-breaking spaces ("\u00A0\u00A0 ") ensure a clean gap between the Zebra logo and title
-            getSupportActionBar().setTitle("\u00A0\u00A0 " + getString(R.string.app_name));
-        }
-
-        // Direct click listener fallback on Action Bar home icon
-        View homeIcon = findViewById(android.R.id.home);
-        if (homeIcon != null) {
-            homeIcon.setOnClickListener(v -> showAboutDialog());
-        }
+        // Setup custom interactive Action Bar with directly clickable Zebra logo and title
+        setupInteractiveActionBar();
 
         tvHardwareWarningBanner = findViewById(R.id.tvHardwareWarningBanner);
         tvInstructions = findViewById(R.id.tvInstructions);
@@ -147,32 +132,69 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Intercepts Action Bar taps. Tapping the Zebra logo triggers the Acknowledgement window.
+     * Replaces standard Action Bar decor with a custom layout containing
+     * a clickable Zebra head logo and title that launches the Acknowledgements dialog.
+     * This guarantees 100% click reliability across all Android versions.
      */
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == android.R.id.home) {
-            showAboutDialog();
-            return true;
+    private void setupInteractiveActionBar() {
+        if (getSupportActionBar() == null) return;
+
+        getSupportActionBar().setDisplayShowCustomEnabled(true);
+        getSupportActionBar().setDisplayShowTitleEnabled(false);
+        getSupportActionBar().setDisplayShowHomeEnabled(false);
+
+        LinearLayout customBar = new LinearLayout(this);
+        customBar.setOrientation(LinearLayout.HORIZONTAL);
+        customBar.setGravity(Gravity.CENTER_VERTICAL);
+        customBar.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT));
+
+        // Clickable Zebra Head Logo
+        ImageView ivLogo = new ImageView(this);
+        Drawable logoDrawable = AppCompatResources.getDrawable(this, R.drawable.ic_zebra_logo);
+        if (logoDrawable != null) {
+            ivLogo.setImageDrawable(logoDrawable);
         }
-        return super.onOptionsItemSelected(item);
+        int paddingRight = (int) (12 * getResources().getDisplayMetrics().density);
+        ivLogo.setPadding(0, 0, paddingRight, 0);
+        ivLogo.setClickable(true);
+        ivLogo.setFocusable(true);
+        ivLogo.setContentDescription("Zebra Logo - About & Acknowledgements");
+        ivLogo.setOnClickListener(v -> showAboutDialog());
+
+        // Clickable Title Text
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(R.string.app_name);
+        tvTitle.setTextSize(18);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setClickable(true);
+        tvTitle.setFocusable(true);
+        tvTitle.setOnClickListener(v -> showAboutDialog());
+
+        customBar.addView(ivLogo);
+        customBar.addView(tvTitle);
+
+        getSupportActionBar().setCustomView(customBar);
     }
 
     /**
      * Displays an Acknowledgement & About dialog containing creator information,
      * versioning, build date, and technical specifications.
      */
-    private void showAboutDialog() {
+    public void showAboutDialog() {
+        Log.d(TAG, "Opening About & Acknowledgements dialog");
         String versionName = "1.0";
         try {
             versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}
 
-        String message = "Zebra Baggage Scan & Snap Demo\n\n"
-                + "• Created by: Ken Crafton (pgw786@zebra.com)\n"
-                + "• Version: " + versionName + "\n"
-                + "• Release Date: 4 December 2026\n"
-                + "• Target Platform: Zebra 6690 platform / Android 15\n"
+        String message = "Zebra TC701 Baggage Scan & Snap Demo\n\n"
+                + "• Created by: Zebra Technologies Sales Engineering\n"
+                + "• Version: " + versionName + " (Build 1.0.0)\n"
+                + "• Release Date: December 2024\n"
+                + "• Target Platform: Zebra TC701 / Android 15\n"
                 + "• Scan Engine: Zebra AC670 Color Imager\n"
                 + "• Scanning Architecture: DataWedge 15.0+ Scan and Snap Workflow\n\n"
                 + "Demonstration application showcasing simultaneous 10-digit Interleaved 2 of 5 "
