@@ -282,12 +282,9 @@ public class MainActivity extends AppCompatActivity {
         // 4. Configure Barcode Rules / Allowed Symbologies (Decoders)
         // DataWedge Workflow modules expect an ArrayList<String> passed to "report_barcode_decoders"
         ArrayList<String> allowedSymbologies = new ArrayList<>();
-        allowedSymbologies.add("I2of5");
         allowedSymbologies.add("Interleaved2of5");
-        allowedSymbologies.add("Interleaved 2 of 5");
-        allowedSymbologies.add("I2OF5");
         allowedSymbologies.add("UpcA");
-        allowedSymbologies.add("Code128");
+        allowedSymbologies.remove("Code128");
         allowedSymbologies.add("Code39");
         allowedSymbologies.add("EAN13");
 
