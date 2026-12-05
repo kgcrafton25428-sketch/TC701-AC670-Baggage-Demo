@@ -190,14 +190,14 @@ public class MainActivity extends AppCompatActivity {
             versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}
 
-        String message = "Zebra TC701 Baggage Scan & Snap Demo\n\n"
-                + "• Created by: Zebra Technologies Sales Engineering\n"
-                + "• Version: " + versionName + " (Build 1.0.0)\n"
-                + "• Release Date: December 2024\n"
-                + "• Target Platform: Zebra TC701 / Android 15\n"
+        String message = "Zebra Baggage Scan & Snap Demo\n\n"
+                + "• Created by: Ken Crafton (pgw786@zebra.com)\n"
+                + "• Version: " + versionName + "\n"
+                + "• Release Date: 4 December 2026\n"
+                + "• Target Platform: Zebra 6690 / Android 15\n"
                 + "• Scan Engine: Zebra AC670 Color Imager\n"
                 + "• Scanning Architecture: DataWedge 15.0+ Scan and Snap Workflow\n\n"
-                + "Demonstration application showcasing simultaneous 10-digit Interleaved 2 of 5 "
+                + "Demonstration application showcasing simultaneous Interleaved 2 of 5 "
                 + "airline baggage tag decoding and high-resolution color photo capture in a single trigger pull.";
 
         // Tint dialog icon so it is crisp and visible against both light and dark alert dialogs
@@ -591,6 +591,7 @@ public class MainActivity extends AppCompatActivity {
             case "19":
             case "M2OF5":
                 return "Matrix 2 of 5";
+            case "17":
             case "21":
             case "PDF417":
                 return "PDF417";
