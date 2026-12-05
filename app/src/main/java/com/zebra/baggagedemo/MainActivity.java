@@ -18,6 +18,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
@@ -56,6 +58,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String PROFILE_NAME = "Baggage_AC670_Demo";
     private static final String DW_ACTION = "com.symbol.datawedge.api.ACTION";
     private static final String DW_PACKAGE = "com.symbol.datawedge";
+    private static final String DW_RESULT_ACTION = "com.symbol.datawedge.api.RESULT_ACTION";
     private static final String DW_SWITCH_PROFILE = "com.symbol.datawedge.api.SWITCH_TO_PROFILE";
     private static final String INTENT_ACTION = "com.zebra.baggagedemo.ACTION";
 
@@ -107,7 +110,7 @@ public class MainActivity extends AppCompatActivity {
         // Step 1: Verify Hardware Scan Engine (AC670 required for Scan and Snap)
         verifyHardwareAndScanEngine();
 
-        // Step 2: Create or update DataWedge profile
+        // Step 2: Create or update DataWedge profile and query GET_CONFIG
         createProfile();
 
         // Soft Trigger button handler
@@ -222,9 +225,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
 
-        // Register broadcast receiver with both Action and Default Category
+        // Register broadcast receiver with both Data Delivery Action and API Result Action
         IntentFilter filter = new IntentFilter();
         filter.addAction(INTENT_ACTION);
+        filter.addAction(DW_RESULT_ACTION);
         filter.addCategory(Intent.CATEGORY_DEFAULT);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -252,46 +256,9 @@ public class MainActivity extends AppCompatActivity {
     /**
      * Creates and configures the DataWedge profile using Zebra's official Workflow
      * architecture, adapted specifically for "scan_and_snap" on the AC670 imager.
+     * After sending the profile configuration, triggers a GET_CONFIG query.
      */
     void createProfile() {
-
-    // =========================================================================
-    // STEP 1: Configure Scanner Decoders (BARCODE plugin disabled)
-    // =========================================================================
-    Bundle bMainBarcode = new Bundle();
-    bMainBarcode.putString("PROFILE_NAME", PROFILE_NAME);
-    bMainBarcode.putString("CONFIG_MODE", "CREATE_IF_NOT_EXIST");
-
-    Bundle bConfigBarcode = new Bundle();
-    bConfigBarcode.putString("PLUGIN_NAME", "BARCODE");
-    bConfigBarcode.putString("RESET_CONFIG", "false");
-
-    Bundle bParamsBarcode = new Bundle();
-    // Keep Barcode input disabled so it doesn't conflict with Workflow
-    bParamsBarcode.putString("barcode_input_enabled", "false");
-    bParamsBarcode.putString("scanner_selection", "auto");
-    
-    // Enable Interleaved 2 of 5 and set exact length
-    bParamsBarcode.putString("decoder_i2of5", "true");
-    bParamsBarcode.putString("decoder_i2of5_length1", "10");
-    bParamsBarcode.putString("decoder_i2of5_length2", "10");
-
-    bConfigBarcode.putBundle("PARAM_LIST", bParamsBarcode);
-
-    ArrayList<Bundle> barcodePluginList = new ArrayList<>();
-    barcodePluginList.add(bConfigBarcode);
-    bMainBarcode.putParcelableArrayList("PLUGIN_CONFIG", barcodePluginList);
-
-    Intent intentBarcode = new Intent();
-    intentBarcode.setAction("com.symbol.datawedge.api.ACTION");
-    intentBarcode.setPackage("com.symbol.datawedge");
-    intentBarcode.putExtra("com.symbol.datawedge.api.SET_CONFIG", bMainBarcode);
-    sendBroadcast(intentBarcode);
-
-
-
-
-        
         Bundle bMain = new Bundle();
         Bundle bConfigWorkflow = new Bundle();
         ArrayList<Bundle> bundlePluginConfig = new ArrayList<>();
@@ -320,9 +287,12 @@ public class MainActivity extends AppCompatActivity {
         // 4. Configure Barcode Rules / Allowed Symbologies (Decoders)
         // DataWedge Workflow modules expect an ArrayList<String> passed to "report_barcode_decoders"
         ArrayList<String> allowedSymbologies = new ArrayList<>();
+        allowedSymbologies.add("I2of5");
         allowedSymbologies.add("Interleaved2of5");
+        allowedSymbologies.add("Interleaved 2 of 5");
+        allowedSymbologies.add("I2OF5");
         allowedSymbologies.add("UpcA");
-        allowedSymbologies.remove("Code128");
+        allowedSymbologies.add("Code128");
         allowedSymbologies.add("Code39");
         allowedSymbologies.add("EAN13");
 
@@ -403,6 +373,75 @@ public class MainActivity extends AppCompatActivity {
         iSetConfig.putExtra("COMMAND_IDENTIFIER", "CREATE_PROFILE");
         this.sendBroadcast(iSetConfig);
         Log.d(TAG, "createProfile() broadcast sent for Scan and Snap with report_barcode_decoders");
+
+        // Query DataWedge's GET_CONFIG 500ms after creation to retrieve all settings and write them to Logcat
+        new Handler(Looper.getMainLooper()).postDelayed(this::retrieveProfileConfig, 500);
+    }
+
+    /**
+     * Issues DataWedge's GET_CONFIG API to retrieve all settings for Baggage_AC670_Demo.
+     */
+    public void retrieveProfileConfig() {
+        Log.d(TAG, "Querying DataWedge GET_CONFIG for profile: " + PROFILE_NAME);
+        Bundle bMain = new Bundle();
+        bMain.putString("PROFILE_NAME", PROFILE_NAME);
+
+        Bundle bConfig = new Bundle();
+        ArrayList<String> pluginList = new ArrayList<>();
+        pluginList.add("WORKFLOW");
+        pluginList.add("BARCODE");
+        pluginList.add("INTENT");
+        bConfig.putStringArrayList("PLUGIN_NAME", pluginList);
+        bMain.putBundle("PLUGIN_CONFIG", bConfig);
+
+        Intent getCfgIntent = new Intent();
+        getCfgIntent.setAction(DW_ACTION);
+        getCfgIntent.setPackage(DW_PACKAGE);
+        getCfgIntent.putExtra("com.symbol.datawedge.api.GET_CONFIG", bMain);
+        getCfgIntent.putExtra("SEND_RESULT", "COMPLETE_RESULT");
+        getCfgIntent.putExtra("COMMAND_IDENTIFIER", "GET_CONFIG_DUMP");
+        sendBroadcast(getCfgIntent);
+    }
+
+    /**
+     * Recursively traverses a Bundle structure and logs all keys and values to Logcat.
+     */
+    private void dumpBundleToLogcat(String prefix, Bundle bundle) {
+        if (bundle == null) return;
+        Set<String> keys = bundle.keySet();
+        for (String key : keys) {
+            Object val = bundle.get(key);
+            if (val instanceof Bundle) {
+                Log.d(TAG, prefix + "[" + key + "] -> Bundle:");
+                dumpBundleToLogcat(prefix + "  ", (Bundle) val);
+            } else if (val instanceof ArrayList) {
+                ArrayList<?> list = (ArrayList<?>) val;
+                Log.d(TAG, prefix + "[" + key + "] -> ArrayList (size=" + list.size() + "):");
+                for (int i = 0; i < list.size(); i++) {
+                    Object item = list.get(i);
+                    if (item instanceof Bundle) {
+                        Log.d(TAG, prefix + "  Item #" + i + " -> Bundle:");
+                        dumpBundleToLogcat(prefix + "    ", (Bundle) item);
+                    } else {
+                        Log.d(TAG, prefix + "  Item #" + i + " = " + item);
+                    }
+                }
+            } else if (val instanceof Object[]) {
+                Object[] arr = (Object[]) val;
+                Log.d(TAG, prefix + "[" + key + "] -> Array (len=" + arr.length + "):");
+                for (int i = 0; i < arr.length; i++) {
+                    Object item = arr[i];
+                    if (item instanceof Bundle) {
+                        Log.d(TAG, prefix + "  Item #" + i + " -> Bundle:");
+                        dumpBundleToLogcat(prefix + "    ", (Bundle) item);
+                    } else {
+                        Log.d(TAG, prefix + "  Item #" + i + " = " + item);
+                    }
+                }
+            } else {
+                Log.d(TAG, prefix + "[" + key + "] = " + val);
+            }
+        }
     }
 
     /**
@@ -490,7 +529,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * BroadcastReceiver listening for DataWedge intent delivery
+     * BroadcastReceiver listening for DataWedge intent delivery and API results
      */
     private final BroadcastReceiver scanReceiver = new BroadcastReceiver() {
         @Override
@@ -498,11 +537,38 @@ public class MainActivity extends AppCompatActivity {
             String action = intent.getAction();
             Log.d(TAG, "Broadcast received: action=" + action);
 
-            if (INTENT_ACTION.equals(action)) {
+            if (DW_RESULT_ACTION.equals(action)) {
+                handleDataWedgeResult(intent);
+            } else if (INTENT_ACTION.equals(action)) {
                 handleDataWedgeIntent(intent);
             }
         }
     };
+
+    /**
+     * Handles DataWedge API responses such as GET_CONFIG results.
+     */
+    private void handleDataWedgeResult(Intent intent) {
+        Bundle extras = intent.getExtras();
+        if (extras == null) return;
+
+        String command = extras.getString("COMMAND", "");
+        String commandId = extras.getString("COMMAND_IDENTIFIER", "");
+        String result = extras.getString("RESULT", "");
+        Log.d(TAG, "DataWedge API Result: command=" + command + ", id=" + commandId + ", result=" + result);
+
+        if (extras.containsKey("com.symbol.datawedge.api.RESULT_GET_CONFIG")) {
+            Bundle configBundle = extras.getBundle("com.symbol.datawedge.api.RESULT_GET_CONFIG");
+            Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP START ==========");
+            dumpBundleToLogcat("", configBundle);
+            Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP END ==========");
+        } else if (extras.containsKey("com.symbol.datawedge.api.GET_CONFIG_RESULT")) {
+            Bundle configBundle = extras.getBundle("com.symbol.datawedge.api.GET_CONFIG_RESULT");
+            Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP START ==========");
+            dumpBundleToLogcat("", configBundle);
+            Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP END ==========");
+        }
+    }
 
     /**
      * Handles Scan and Snap output from DataWedge.
@@ -795,4 +861,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
