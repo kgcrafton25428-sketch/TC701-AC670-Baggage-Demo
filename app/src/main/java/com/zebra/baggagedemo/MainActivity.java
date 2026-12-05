@@ -267,11 +267,11 @@ public class MainActivity extends AppCompatActivity {
     /**
      * Creates and configures the DataWedge profile.
      * 
-     * Based on the DataWedge GET_CONFIG hierarchy:
-     * - Item #0: WORKFLOW (scan_and_snap on imager source 1)
-     * - Item #1: BARCODE (configures hardware decoders like decoder_i2of5 with length 10,
-     *            while scanner_input_enabled remains false)
-     * - Item #2: INTENT (content provider delivery)
+     * Uses Zebra's native Scan and Snap workflow schema confirmed via GET_CONFIG:
+     * - Item #0: BarcodeTrackerModule (session timeout, illumination, decode & highlight)
+     * - Item #1: DataProcessorModule (barcode_decode_options = "2" mandatory decode for photo)
+     * - Item #2: BarcodeDecoderModule (configures decoders like decoder_i2of5 with length 10)
+     * - Item #3: FeedbackModule (haptics, LED)
      */
     void createProfile() {
         Bundle bMain = new Bundle();
@@ -306,7 +306,23 @@ public class MainActivity extends AppCompatActivity {
         moduleParamsDataProcessor.putString("barcode_decode_options", "2"); // 2 = Mandatory
         paramSetDataProcessorModule.putBundle("module_params", moduleParamsDataProcessor);
 
-        // Module #2: Feedback Module
+        // Module #2: Barcode Decoder Module (Controls Decoders in Workflow / Scan and Snap)
+        // Confirmed via DataWedge GET_CONFIG dump: this is where Scan and Snap reads its decoders
+        Bundle paramSetBarcodeDecoderModule = new Bundle();
+        paramSetBarcodeDecoderModule.putString("module", "BarcodeDecoderModule");
+        Bundle moduleParamsBarcodeDecoder = new Bundle();
+        moduleParamsBarcodeDecoder.putString("decoder_i2of5", "true");
+        moduleParamsBarcodeDecoder.putString("decoder_i2of5_length1", "10");
+        moduleParamsBarcodeDecoder.putString("decoder_i2of5_length2", "10");
+        moduleParamsBarcodeDecoder.putString("decoder_i2of5_check_digit", "0");
+        // Keep standard retail symbologies enabled for testing
+        moduleParamsBarcodeDecoder.putString("decoder_upca", "true");
+        moduleParamsBarcodeDecoder.putString("decoder_code128", "true");
+        moduleParamsBarcodeDecoder.putString("decoder_code39", "true");
+        moduleParamsBarcodeDecoder.putString("decoder_ean13", "true");
+        paramSetBarcodeDecoderModule.putBundle("module_params", moduleParamsBarcodeDecoder);
+
+        // Module #3: Feedback Module
         Bundle paramSetFeedbackModule = new Bundle();
         paramSetFeedbackModule.putString("module", "FeedbackModule");
         Bundle moduleParamsFeedback = new Bundle();
@@ -319,6 +335,7 @@ public class MainActivity extends AppCompatActivity {
         ArrayList<Bundle> paramSetList = new ArrayList<>();
         paramSetList.add(paramSetContainerDecoderModule);
         paramSetList.add(paramSetDataProcessorModule);
+        paramSetList.add(paramSetBarcodeDecoderModule);
         paramSetList.add(paramSetFeedbackModule);
 
         paramList.putParcelableArrayList("workflow_params", paramSetList);
@@ -330,35 +347,7 @@ public class MainActivity extends AppCompatActivity {
         bundlePluginConfig.add(bConfigWorkflow);
         /*###### 1. Configurations for WORKFLOW Input [Finish] ######*/
 
-        /*###### 2. Configurations for BARCODE Decoders [Start] ######*/
-        // As confirmed by GET_CONFIG, the scan engine reads its decoder parameters
-        // directly from the BARCODE plugin block. We enable I2of5 with length 10
-        // while keeping scanner_input_enabled = false so Workflow retains trigger control.
-        Bundle bConfigBarcode = new Bundle();
-        bConfigBarcode.putString("PLUGIN_NAME", "BARCODE");
-        bConfigBarcode.putString("RESET_CONFIG", "false");
-
-        Bundle barcodeParams = new Bundle();
-        barcodeParams.putString("scanner_selection", "auto");
-        barcodeParams.putString("scanner_input_enabled", "false"); // Workflow controls imager
-
-        // Explicitly enable Interleaved 2 of 5 and set exact length 10 for airline baggage tags
-        barcodeParams.putString("decoder_i2of5", "true");
-        barcodeParams.putString("decoder_i2of5_length1", "10");
-        barcodeParams.putString("decoder_i2of5_length2", "10");
-        barcodeParams.putString("decoder_i2of5_check_digit", "0");
-
-        // Keep standard test symbologies enabled
-        barcodeParams.putString("decoder_upca", "true");
-        barcodeParams.putString("decoder_code128", "true");
-        barcodeParams.putString("decoder_code39", "true");
-        barcodeParams.putString("decoder_ean13", "true");
-
-        bConfigBarcode.putBundle("PARAM_LIST", barcodeParams);
-        bundlePluginConfig.add(bConfigBarcode);
-        /*###### 2. Configurations for BARCODE Decoders [Finish] ######*/
-
-        /*###### 3. Configurations for INTENT Output [Start] ######*/
+        /*###### 2. Configurations for INTENT Output [Start] ######*/
         Bundle bConfigIntent = new Bundle();
         Bundle bParamsIntent = new Bundle();
         bConfigIntent.putString("PLUGIN_NAME", "INTENT");
@@ -370,7 +359,7 @@ public class MainActivity extends AppCompatActivity {
         bParamsIntent.putString("intent_use_content_provider", "true");
         bConfigIntent.putBundle("PARAM_LIST", bParamsIntent);
         bundlePluginConfig.add(bConfigIntent);
-        /*###### 3. Configurations for INTENT Output [Finish] ######*/
+        /*###### 2. Configurations for INTENT Output [Finish] ######*/
 
         bMain.putParcelableArrayList("PLUGIN_CONFIG", bundlePluginConfig);
 
@@ -393,7 +382,7 @@ public class MainActivity extends AppCompatActivity {
         iSetConfig.putExtra("SEND_RESULT", "COMPLETE_RESULT");
         iSetConfig.putExtra("COMMAND_IDENTIFIER", "CREATE_PROFILE");
         this.sendBroadcast(iSetConfig);
-        Log.d(TAG, "createProfile() broadcast sent with WORKFLOW + BARCODE decoders + INTENT");
+        Log.d(TAG, "createProfile() broadcast sent with WORKFLOW (including BarcodeDecoderModule) + INTENT");
 
         // Query DataWedge's GET_CONFIG 500ms after creation to retrieve all settings and write them to Logcat
         new Handler(Looper.getMainLooper()).postDelayed(this::retrieveProfileConfig, 500);
@@ -882,4 +871,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
