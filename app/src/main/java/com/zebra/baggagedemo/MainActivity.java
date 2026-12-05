@@ -49,6 +49,7 @@ import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
 import java.util.Set;
@@ -224,17 +225,23 @@ public class MainActivity extends AppCompatActivity {
     private void verifyHardwareAndScanEngine() {
         Log.d(TAG, "Checking hardware scan engine...");
 
-        // Strategy 1: Query Zebra's OEMinfo ContentProvider (Official Zebra Android API)
-        String oemScanner = getZebraOemInfo("content://oem_info/device/scanner_model");
-        if (oemScanner.isEmpty()) {
-            oemScanner = getZebraOemInfo("content://oem_info/oem.zebra.software/scanner_firmware");
-        }
+        // Strategy 1: Query Zebra OEMinfo ContentProvider candidates (Official Zebra Android API)
+        String[] oemUris = new String[]{
+                "content://oem_info/device/scanner_model",
+                "content://oem_info/device/scanner",
+                "content://oem_info/oem.zebra.software/scanner_firmware",
+                "content://oem_info/oem.zebra.hardware/scanner"
+        };
 
-        if (!oemScanner.isEmpty()) {
-            Log.d(TAG, "Zebra OEMinfo scanner model = " + oemScanner);
-            detectedScannerModel = oemScanner;
-            if (oemScanner.toUpperCase(Locale.US).contains("AC670")) {
-                isAC670Present = true;
+        for (String uriStr : oemUris) {
+            String oemScanner = getZebraOemInfo(uriStr);
+            if (!oemScanner.isEmpty()) {
+                Log.d(TAG, "Zebra OEMinfo scanner candidate = " + oemScanner + " (from " + uriStr + ")");
+                detectedScannerModel = oemScanner;
+                if (oemScanner.toUpperCase(Locale.US).contains("AC670")) {
+                    isAC670Present = true;
+                    break;
+                }
             }
         }
 
@@ -274,31 +281,40 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Queries Zebra's official OEMinfo Content Provider to safely retrieve device scanner info.
+     * Includes entry logging, row count, column count, column names, and row inspection.
      */
     private String getZebraOemInfo(String uriStr) {
+        Log.d(TAG, "getZebraOemInfo() querying: " + uriStr);
         try {
             Uri uri = Uri.parse(uriStr);
             Cursor cursor = getContentResolver().query(uri, null, null, null, null);
             if (cursor != null) {
                 try {
+                    int rowCount = cursor.getCount();
+                    int colCount = cursor.getColumnCount();
+                    Log.d(TAG, "OEMinfo query succeeded for: " + uriStr + " | Rows: " + rowCount + ", Columns: " + colCount);
+                    Log.d(TAG, "OEMinfo Columns: " + Arrays.toString(cursor.getColumnNames()));
+
                     if (cursor.moveToFirst()) {
-                        for (int i = 0; i < cursor.getColumnCount(); i++) {
+                        for (int i = 0; i < colCount; i++) {
                             String colName = cursor.getColumnName(i);
                             String val = cursor.getString(i);
+                            Log.d(TAG, "OEMinfo [" + colName + "] = " + val);
                             if (val != null && !val.trim().isEmpty()) {
-                                Log.d(TAG, "OEMinfo [" + colName + "] = " + val);
                                 return val.trim();
                             }
                         }
+                    } else {
+                        Log.d(TAG, "OEMinfo cursor returned 0 rows for: " + uriStr);
                     }
                 } finally {
                     cursor.close();
                 }
             } else {
-                Log.d(TAG, "Zebra OEMinfo scanner model could not be determined for: " + uriStr);
+                Log.d(TAG, "OEMinfo cursor is null (provider returned null) for: " + uriStr);
             }
         } catch (Exception ex) {
-            Log.d(TAG, "OEMinfo query skipped for " + uriStr + ": " + ex.getMessage());
+            Log.d(TAG, "OEMinfo query exception for " + uriStr + ": " + ex.getMessage());
         }
         return "";
     }
@@ -995,3 +1011,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
