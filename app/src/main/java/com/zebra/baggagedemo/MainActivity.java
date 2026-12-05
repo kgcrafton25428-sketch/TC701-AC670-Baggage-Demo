@@ -514,6 +514,7 @@ public class MainActivity extends AppCompatActivity {
             case "19":
             case "M2OF5":
                 return "Matrix 2 of 5";
+            case "17":
             case "21":
             case "PDF417":
                 return "PDF417";
