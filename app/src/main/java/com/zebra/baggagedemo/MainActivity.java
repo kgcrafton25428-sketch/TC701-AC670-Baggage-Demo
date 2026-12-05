@@ -218,9 +218,10 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Strictly verifies if the host device contains the physical Zebra AC670 color scan engine.
-     * Inspects Zebra OEMinfo ContentProvider and low-level hardware system properties.
-     * Note: Model names (like TC701/TC501) are not assumed to have the AC670, as multiple scan
-     * engines (SE4710, SE5500, AC670) can be configured on those platforms.
+     * Uses a multi-tiered validation approach:
+     * 1. Zebra OEMinfo Content Provider queries
+     * 2. Platform system property inspection
+     * 3. Zebra DataWedge ENUMERATE_SCANNERS API
      */
     private void verifyHardwareAndScanEngine() {
         Log.d(TAG, "Checking hardware scan engine...");
@@ -268,14 +269,22 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        Log.d(TAG, "Host Device: " + Build.MANUFACTURER + " " + Build.MODEL + " | Detected Scanner: " + detectedScannerModel);
-
-        if (isAC670Present) {
+        // Strategy 3: Broadcast ENUMERATE_SCANNERS to DataWedge
+        // Since OEMinfo can return 0 rows on un-delegated profiles and getprop is blocked by SELinux,
+        // DataWedge's ENUMERATE_SCANNERS is a platform-signed API with direct hardware access.
+        if (!isAC670Present) {
+            Log.d(TAG, "Querying DataWedge ENUMERATE_SCANNERS to verify AC670 presence...");
+            Intent enumScanners = new Intent();
+            enumScanners.setAction(DW_ACTION);
+            enumScanners.setPackage(DW_PACKAGE);
+            enumScanners.putExtra("com.symbol.datawedge.api.ENUMERATE_SCANNERS", "");
+            enumScanners.putExtra("SEND_RESULT", "COMPLETE_RESULT");
+            enumScanners.putExtra("COMMAND_IDENTIFIER", "VERIFY_AC670_SCANNER");
+            sendBroadcast(enumScanners);
+        } else {
+            Log.d(TAG, "Host Device: " + Build.MANUFACTURER + " " + Build.MODEL + " | Detected Scanner: " + detectedScannerModel);
             Log.d(TAG, "Verified AC670 scan engine present (" + detectedScannerModel + "). Proceeding.");
             tvHardwareWarningBanner.setVisibility(View.GONE);
-        } else {
-            Log.e(TAG, "AC670 scan engine NOT detected! Found: " + detectedScannerModel + " (Model: " + Build.MODEL + ")");
-            showHardwareIncompatibleDialog();
         }
     }
 
@@ -696,7 +705,7 @@ public class MainActivity extends AppCompatActivity {
     };
 
     /**
-     * Handles DataWedge API responses such as GET_CONFIG results.
+     * Handles DataWedge API responses such as GET_CONFIG and ENUMERATE_SCANNERS results.
      */
     private void handleDataWedgeResult(Intent intent) {
         Bundle extras = intent.getExtras();
@@ -707,6 +716,36 @@ public class MainActivity extends AppCompatActivity {
         String result = extras.getString("RESULT", "");
         Log.d(TAG, "DataWedge API Result: command=" + command + ", id=" + commandId + ", result=" + result);
 
+        // Check for ENUMERATE_SCANNERS result
+        if (extras.containsKey("com.symbol.datawedge.api.RESULT_SCANNER_LIST")) {
+            ArrayList<Bundle> scannerList = extras.getParcelableArrayList("com.symbol.datawedge.api.RESULT_SCANNER_LIST");
+            if (scannerList != null) {
+                Log.d(TAG, "ENUMERATE_SCANNERS returned " + scannerList.size() + " scanners:");
+                for (int i = 0; i < scannerList.size(); i++) {
+                    Bundle scannerBundle = scannerList.get(i);
+                    String name = scannerBundle.getString("SCANNER_NAME", "");
+                    String id = scannerBundle.getString("SCANNER_IDENTIFIER", "");
+                    int index = scannerBundle.getInt("SCANNER_INDEX", -1);
+                    boolean connected = scannerBundle.getBoolean("SCANNER_CONNECTION_STATE", false);
+                    Log.d(TAG, "Scanner #" + i + ": Name=[" + name + "], ID=[" + id + "], Index=" + index + ", Connected=" + connected);
+
+                    if (name.toUpperCase(Locale.US).contains("AC670") || id.toUpperCase(Locale.US).contains("AC670")) {
+                        isAC670Present = true;
+                        detectedScannerModel = name.isEmpty() ? id : name;
+                    }
+                }
+
+                if (isAC670Present) {
+                    Log.d(TAG, "AC670 scan engine verified via DataWedge (" + detectedScannerModel + "). Proceeding.");
+                    tvHardwareWarningBanner.setVisibility(View.GONE);
+                } else if (!isFinishing()) {
+                    Log.e(TAG, "AC670 scan engine NOT detected in DataWedge scanner list! Found: " + detectedScannerModel);
+                    showHardwareIncompatibleDialog();
+                }
+            }
+        }
+
+        // Check for GET_CONFIG result
         if (extras.containsKey("com.symbol.datawedge.api.RESULT_GET_CONFIG")) {
             Bundle configBundle = extras.getBundle("com.symbol.datawedge.api.RESULT_GET_CONFIG");
             Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP START ==========");
@@ -1011,4 +1050,5 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
