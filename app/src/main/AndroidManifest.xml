@@ -9,10 +9,12 @@
     <uses-permission android:name="com.symbol.datawedge.permission.contentprovider" />
 
     <!-- 
-      Allows Android 11+ package visibility to query the DataWedge package
+      Allows Android 11+ package visibility to query the DataWedge and OEMinfo packages/authorities
     -->
     <queries>
         <package android:name="com.symbol.datawedge" />
+        <package android:name="com.zebra.oeminfo" />
+        <provider android:authorities="oem_info" />
     </queries>
 
     <application
