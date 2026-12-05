@@ -296,6 +296,8 @@ public class MainActivity extends AppCompatActivity {
                     cursor.close();
                 }
             }
+            else
+                Log.d(TAG, "Zebra OEMinfo scanner model could not be determined");
         } catch (Exception ex) {
             Log.d(TAG, "OEMinfo query skipped for " + uriStr + ": " + ex.getMessage());
         }
