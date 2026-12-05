@@ -23,6 +23,7 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
+import android.view.MenuItem;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -91,6 +92,7 @@ public class MainActivity extends AppCompatActivity {
         // with explicit spacing between the logo and the title text
         if (getSupportActionBar() != null) {
             getSupportActionBar().setDisplayShowHomeEnabled(true);
+            getSupportActionBar().setHomeButtonEnabled(true); // Allows clicking the logo/home icon
             Drawable logoDrawable = AppCompatResources.getDrawable(this, R.drawable.ic_zebra_logo);
             if (logoDrawable != null) {
                 getSupportActionBar().setLogo(logoDrawable);
@@ -98,6 +100,12 @@ public class MainActivity extends AppCompatActivity {
             getSupportActionBar().setDisplayUseLogoEnabled(true);
             // Non-breaking spaces ("\u00A0\u00A0 ") ensure a clean gap between the Zebra logo and title
             getSupportActionBar().setTitle("\u00A0\u00A0 " + getString(R.string.app_name));
+        }
+
+        // Direct click listener fallback on Action Bar home icon
+        View homeIcon = findViewById(android.R.id.home);
+        if (homeIcon != null) {
+            homeIcon.setOnClickListener(v -> showAboutDialog());
         }
 
         tvHardwareWarningBanner = findViewById(R.id.tvHardwareWarningBanner);
@@ -136,6 +144,53 @@ public class MainActivity extends AppCompatActivity {
                 saveImageToGallery(lastCapturedBitmap, lastDecodedBarcode);
             }
         });
+    }
+
+    /**
+     * Intercepts Action Bar taps. Tapping the Zebra logo triggers the Acknowledgement window.
+     */
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == android.R.id.home) {
+            showAboutDialog();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
+    /**
+     * Displays an Acknowledgement & About dialog containing creator information,
+     * versioning, build date, and technical specifications.
+     */
+    private void showAboutDialog() {
+        String versionName = "1.0";
+        try {
+            versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {}
+
+        String message = "Zebra Baggage Scan & Snap Demo\n\n"
+                + "• Created by: Ken Crafton (pgw786@zebra.com)\n"
+                + "• Version: " + versionName + "\n"
+                + "• Release Date: 4 December 2026\n"
+                + "• Target Platform: Zebra 6690 platform / Android 15\n"
+                + "• Scan Engine: Zebra AC670 Color Imager\n"
+                + "• Scanning Architecture: DataWedge 15.0+ Scan and Snap Workflow\n\n"
+                + "Demonstration application showcasing simultaneous 10-digit Interleaved 2 of 5 "
+                + "airline baggage tag decoding and high-resolution color photo capture in a single trigger pull.";
+
+        // Tint dialog icon so it is crisp and visible against both light and dark alert dialogs
+        Drawable dialogIcon = AppCompatResources.getDrawable(this, R.drawable.ic_zebra_logo);
+        if (dialogIcon != null) {
+            dialogIcon = dialogIcon.mutate();
+            dialogIcon.setTint(getResources().getColor(R.color.black, getTheme()));
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.about_dialog_title)
+                .setIcon(dialogIcon != null ? dialogIcon : AppCompatResources.getDrawable(this, R.drawable.ic_luggage))
+                .setMessage(message)
+                .setPositiveButton(R.string.btn_ok, (dialog, which) -> dialog.dismiss())
+                .show();
     }
 
     /**
@@ -303,7 +358,7 @@ public class MainActivity extends AppCompatActivity {
         Bundle paramSetDataProcessorModule = new Bundle();
         paramSetDataProcessorModule.putString("module", "DataProcessorModule");
         Bundle moduleParamsDataProcessor = new Bundle();
-        moduleParamsDataProcessor.putString("barcode_decode_options", "2"); // 2 = Mandatory
+        moduleParamsDataProcessor.putString("barcode_decode_options", "2"); // 2 = Mandatory decode required
         paramSetDataProcessorModule.putBundle("module_params", moduleParamsDataProcessor);
 
         // Module #2: Barcode Decoder Module (Controls Decoders in Workflow / Scan and Snap)
@@ -514,7 +569,6 @@ public class MainActivity extends AppCompatActivity {
             case "19":
             case "M2OF5":
                 return "Matrix 2 of 5";
-            case "17":
             case "21":
             case "PDF417":
                 return "PDF417";
@@ -872,3 +926,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
