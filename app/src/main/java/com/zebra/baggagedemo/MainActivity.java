@@ -108,7 +108,7 @@ public class MainActivity extends AppCompatActivity {
             retrieveProfileConfig();
         });
 
-        // Step 1: Verify Hardware Scan Engine (AC670 required for Scan and Snap)
+        // Step 1: Verify Hardware Scan Engine (AC670 strictly required for Scan and Snap)
         verifyHardwareAndScanEngine();
 
         // Step 2: Create or update DataWedge profile and query GET_CONFIG
@@ -216,77 +216,124 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Checks if the host device contains the Zebra AC670 color scan engine.
-     * If not, displays an alert dialog and persistent banner warning the user.
+     * Strictly verifies if the host device contains the physical Zebra AC670 color scan engine.
+     * Inspects Zebra OEMinfo ContentProvider and low-level hardware system properties.
+     * Note: Model names (like TC701/TC501) are not assumed to have the AC670, as multiple scan
+     * engines (SE4710, SE5500, AC670) can be configured on those platforms.
      */
     private void verifyHardwareAndScanEngine() {
         Log.d(TAG, "Checking hardware scan engine...");
 
-        // Inspect Zebra system properties for AC670 scanner identification
-        String[] scannerProps = new String[]{
-                "ro.symbol.scanner",
-                "ro.boot.hardware.scanner",
-                "ro.device.scanner",
-                "ro.vendor.symbol.scanner",
-                "ro.boot.scanner"
-        };
+        // Strategy 1: Query Zebra's OEMinfo ContentProvider (Official Zebra Android API)
+        String oemScanner = getZebraOemInfo("content://oem_info/device/scanner_model");
+        if (oemScanner.isEmpty()) {
+            oemScanner = getZebraOemInfo("content://oem_info/oem.zebra.software/scanner_firmware");
+        }
 
-        for (String prop : scannerProps) {
-            String val = getSystemProperty(prop);
-            if (val != null && !val.trim().isEmpty()) {
-                Log.d(TAG, "Hardware property [" + prop + "] = " + val);
-                detectedScannerModel = val.trim();
-                if (val.toUpperCase(Locale.US).contains("AC670")) {
-                    isAC670Present = true;
-                    break;
+        if (!oemScanner.isEmpty()) {
+            Log.d(TAG, "Zebra OEMinfo scanner model = " + oemScanner);
+            detectedScannerModel = oemScanner;
+            if (oemScanner.toUpperCase(Locale.US).contains("AC670")) {
+                isAC670Present = true;
+            }
+        }
+
+        // Strategy 2: Inspect Zebra system properties for AC670 scanner identification
+        if (!isAC670Present) {
+            String[] scannerProps = new String[]{
+                    "ro.symbol.scanner",
+                    "ro.boot.hardware.scanner",
+                    "ro.device.scanner",
+                    "ro.vendor.symbol.scanner",
+                    "ro.boot.scanner"
+            };
+
+            for (String prop : scannerProps) {
+                String val = getSystemProperty(prop);
+                if (val != null && !val.trim().isEmpty()) {
+                    Log.d(TAG, "Hardware property [" + prop + "] = " + val);
+                    detectedScannerModel = val.trim();
+                    if (val.toUpperCase(Locale.US).contains("AC670")) {
+                        isAC670Present = true;
+                        break;
+                    }
                 }
             }
-            else
-               Log.d(TAG, "Failed to get Hardware property"); 
         }
 
-        // Secondary check: Device model check (Zebra TC701 natively houses the AC670)
-        String model = Build.MODEL != null ? Build.MODEL.toUpperCase(Locale.US) : "";
-        String device = Build.DEVICE != null ? Build.DEVICE.toUpperCase(Locale.US) : "";
-        Log.d(TAG, "Device Model: " + Build.MODEL + " | Device: " + Build.DEVICE + " | Manufacturer: " + Build.MANUFACTURER);
-
-        if (!isAC670Present && (model.contains("TC701") || device.contains("TC701"))) {
-            isAC670Present = true;
-            detectedScannerModel = "AC670 (TC701 Integrated)";
-        }
+        Log.d(TAG, "Host Device: " + Build.MANUFACTURER + " " + Build.MODEL + " | Detected Scanner: " + detectedScannerModel);
 
         if (isAC670Present) {
             Log.d(TAG, "Verified AC670 scan engine present (" + detectedScannerModel + "). Proceeding.");
             tvHardwareWarningBanner.setVisibility(View.GONE);
         } else {
-            Log.w(TAG, "AC670 scan engine NOT detected! Found: " + detectedScannerModel + " (Model: " + Build.MODEL + ")");
+            Log.e(TAG, "AC670 scan engine NOT detected! Found: " + detectedScannerModel + " (Model: " + Build.MODEL + ")");
             showHardwareIncompatibleDialog();
         }
     }
 
     /**
-     * Reads Android system property via reflection and fallback shell exec.
+     * Queries Zebra's official OEMinfo Content Provider to safely retrieve device scanner info
+     * without being blocked by Android 14/15 SELinux untrusted_app property restrictions.
+     */
+    private String getZebraOemInfo(String uriStr) {
+        try {
+            Uri uri = Uri.parse(uriStr);
+            Cursor cursor = getContentResolver().query(uri, null, null, null, null);
+            if (cursor != null) {
+                try {
+                    if (cursor.moveToFirst()) {
+                        for (int i = 0; i < cursor.getColumnCount(); i++) {
+                            String colName = cursor.getColumnName(i);
+                            String val = cursor.getString(i);
+                            if (val != null && !val.trim().isEmpty()) {
+                                Log.d(TAG, "OEMinfo [" + colName + "] = " + val);
+                                return val.trim();
+                            }
+                        }
+                    }
+                } finally {
+                    cursor.close();
+                }
+            }
+        } catch (Exception ex) {
+            Log.d(TAG, "OEMinfo query skipped for " + uriStr + ": " + ex.getMessage());
+        }
+        return "";
+    }
+
+    /**
+     * Reads Android system property via reflection and fallback shell exec using argument arrays.
      */
     private String getSystemProperty(String key) {
+        // Reflection attempt on hidden SystemProperties
         try {
             Class<?> c = Class.forName("android.os.SystemProperties");
             Method get = c.getMethod("get", String.class, String.class);
-            return (String) get.invoke(c, key, "");
-        } catch (Exception ignored) {}
+            String val = (String) get.invoke(c, key, "");
+            if (val != null && !val.trim().isEmpty()) return val.trim();
+        } catch (Exception ex) {
+            Log.d(TAG, "SystemProperties reflection blocked for " + key + ": " + ex.getMessage());
+        }
 
+        // Exec attempt using argument array syntax
         try {
-            Process process = Runtime.getRuntime().exec("getprop " + key);
+            Process process = Runtime.getRuntime().exec(new String[]{"/system/bin/getprop", key});
             BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
             String line = reader.readLine();
             reader.close();
-            if (line != null) return line.trim();
-        } catch (Exception ignored) {}
+            process.destroy();
+            if (line != null && !line.trim().isEmpty()) return line.trim();
+        } catch (Exception ex) {
+            Log.d(TAG, "getprop exec failed for " + key + ": " + ex.getMessage());
+        }
 
         return "";
     }
 
     /**
-     * Displays a prominent warning dialog when the device lacks the AC670 scan engine.
+     * Displays a blocking error dialog when the device lacks the AC670 scan engine.
+     * The app cannot function without the AC670 color imager, so only the Exit Application option is provided.
      */
     private void showHardwareIncompatibleDialog() {
         tvHardwareWarningBanner.setVisibility(View.VISIBLE);
@@ -300,11 +347,7 @@ public class MainActivity extends AppCompatActivity {
                 .setMessage(message)
                 .setIcon(android.R.drawable.ic_dialog_alert)
                 .setCancelable(false)
-                .setPositiveButton(R.string.btn_proceed_anyway, (dialog, which) -> {
-                    dialog.dismiss();
-                    Toast.makeText(MainActivity.this, "Running in degraded mode without AC670", Toast.LENGTH_LONG).show();
-                })
-                .setNegativeButton(R.string.btn_exit, (dialog, which) -> finish())
+                .setPositiveButton(R.string.btn_exit, (dialog, which) -> finish())
                 .show();
     }
 
@@ -951,4 +994,5 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
