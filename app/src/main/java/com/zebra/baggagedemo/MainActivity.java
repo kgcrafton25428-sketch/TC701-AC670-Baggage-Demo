@@ -64,6 +64,7 @@ public class MainActivity extends AppCompatActivity {
 
     // UI Widgets
     private TextView tvHardwareWarningBanner;
+    private TextView tvInstructions;
     private TextView tvBarcodeData;
     private TextView tvBarcodeSymbology;
     private TextView tvBarcodeLength;
@@ -100,12 +101,19 @@ public class MainActivity extends AppCompatActivity {
         }
 
         tvHardwareWarningBanner = findViewById(R.id.tvHardwareWarningBanner);
+        tvInstructions = findViewById(R.id.tvInstructions);
         tvBarcodeData = findViewById(R.id.tvBarcodeData);
         tvBarcodeSymbology = findViewById(R.id.tvBarcodeSymbology);
         tvBarcodeLength = findViewById(R.id.tvBarcodeLength);
         ivBagPhoto = findViewById(R.id.ivBagPhoto);
         btnSaveImage = findViewById(R.id.btnSaveImage);
         btnSoftScan = findViewById(R.id.btnSoftScan);
+
+        // Allow tapping instructions banner to trigger an immediate GET_CONFIG dump to Logcat
+        tvInstructions.setOnClickListener(v -> {
+            Toast.makeText(MainActivity.this, "Requesting DataWedge Profile Dump...", Toast.LENGTH_SHORT).show();
+            retrieveProfileConfig();
+        });
 
         // Step 1: Verify Hardware Scan Engine (AC670 required for Scan and Snap)
         verifyHardwareAndScanEngine();
@@ -243,6 +251,9 @@ public class MainActivity extends AppCompatActivity {
         switchProfileIntent.setPackage(DW_PACKAGE);
         switchProfileIntent.putExtra(DW_SWITCH_PROFILE, PROFILE_NAME);
         sendBroadcast(switchProfileIntent);
+
+        // Always query and dump GET_CONFIG 350ms after resuming so any changes made in DataWedge UI are logged immediately
+        new Handler(Looper.getMainLooper()).postDelayed(this::retrieveProfileConfig, 350);
     }
 
     @Override
@@ -871,5 +882,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
 
