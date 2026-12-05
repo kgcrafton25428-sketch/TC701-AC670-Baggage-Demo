@@ -16,7 +16,6 @@
     <!-- Hardware Compatibility Strings -->
     <string name="hw_warning_title">Unsupported Hardware</string>
     <string name="hw_warning_banner">⚠️ Unsupported Device: Zebra AC670 Scan Engine Not Detected</string>
-    <string name="hw_warning_message">This application requires the Zebra AC670 color scan engine to support Scan and Snap dual capture.\n\nDetected device: %1$s\nDetected scan engine: %2$s\n\nThis device does not support the required color imaging scan engine and will not function properly.</string>
+    <string name="hw_warning_message">This application requires the Zebra AC670 color scan engine to support Scan and Snap dual capture.\n\nDetected device: %1$s\nDetected scan engine: %2$s\n\nThis device does not support the required color imaging scan engine and cannot function. The application will now close.</string>
     <string name="btn_exit">Exit Application</string>
-    <string name="btn_proceed_anyway">Proceed Anyway (Degraded)</string>
 </resources>
