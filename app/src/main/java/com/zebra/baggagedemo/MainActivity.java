@@ -241,6 +241,8 @@ public class MainActivity extends AppCompatActivity {
                     break;
                 }
             }
+            else
+               Log.d(TAG, "Failed to get Hardware property"); 
         }
 
         // Secondary check: Device model check (Zebra TC701 natively houses the AC670)
