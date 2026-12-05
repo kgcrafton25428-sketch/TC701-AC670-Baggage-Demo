@@ -108,7 +108,7 @@ public class MainActivity extends AppCompatActivity {
             retrieveProfileConfig();
         });
 
-        // Step 1: Verify Hardware Scan Engine (AC670 strictly required for Scan and Snap)
+        // Step 1: Strictly verify physical presence of AC670 color scan engine
         verifyHardwareAndScanEngine();
 
         // Step 2: Create or update DataWedge profile and query GET_CONFIG
@@ -273,8 +273,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Queries Zebra's official OEMinfo Content Provider to safely retrieve device scanner info
-     * without being blocked by Android 14/15 SELinux untrusted_app property restrictions.
+     * Queries Zebra's official OEMinfo Content Provider to safely retrieve device scanner info.
      */
     private String getZebraOemInfo(String uriStr) {
         try {
@@ -295,9 +294,9 @@ public class MainActivity extends AppCompatActivity {
                 } finally {
                     cursor.close();
                 }
+            } else {
+                Log.d(TAG, "Zebra OEMinfo scanner model could not be determined for: " + uriStr);
             }
-            else
-                Log.d(TAG, "Zebra OEMinfo scanner model could not be determined");
         } catch (Exception ex) {
             Log.d(TAG, "OEMinfo query skipped for " + uriStr + ": " + ex.getMessage());
         }
@@ -996,5 +995,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
-
