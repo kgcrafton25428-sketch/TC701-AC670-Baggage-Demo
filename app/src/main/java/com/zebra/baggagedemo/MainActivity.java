@@ -228,7 +228,7 @@ public class MainActivity extends AppCompatActivity {
      * Uses a multi-tiered validation approach:
      * 1. Zebra OEMinfo Content Provider queries
      * 2. Platform system property inspection
-     * 3. Zebra DataWedge ENUMERATE_SCANNERS API
+     * 3. Zebra DataWedge ENUMERATE_SCANNERS API (with RESULT_ENUMERATE_SCANNERS parser)
      */
     private void verifyHardwareAndScanEngine() {
         Log.d(TAG, "Checking hardware scan engine...");
@@ -743,28 +743,64 @@ public class MainActivity extends AppCompatActivity {
         String result = extras.getString("com.symbol.datawedge.api.RESULT", extras.getString("RESULT", ""));
         Log.d(TAG, "DataWedge API Result: command=" + command + ", id=" + commandId + ", result=" + result);
 
-        // Check for ENUMERATE_SCANNERS result across all polymorphic types
+        // Check for ENUMERATE_SCANNERS result across all key variants and types
+        // Observed on Android 15: DataWedge delivers under "com.symbol.datawedge.api.RESULT_ENUMERATE_SCANNERS"
         boolean foundScannerList = false;
         List<String> detectedScanners = new ArrayList<>();
+        Object rawScannerData = null;
 
-        if (extras.containsKey("com.symbol.datawedge.api.RESULT_SCANNER_LIST") || extras.containsKey("RESULT_SCANNER_LIST")) {
+        String[] candidateKeys = new String[]{
+                "com.symbol.datawedge.api.RESULT_ENUMERATE_SCANNERS",
+                "RESULT_ENUMERATE_SCANNERS",
+                "com.symbol.datawedge.api.RESULT_SCANNER_LIST",
+                "RESULT_SCANNER_LIST"
+        };
+
+        for (String ck : candidateKeys) {
+            if (extras.containsKey(ck)) {
+                rawScannerData = extras.get(ck);
+                Log.d(TAG, "Found scanner list under key: " + ck);
+                break;
+            }
+        }
+
+        if (rawScannerData != null) {
             foundScannerList = true;
-            Object rawList = extras.get("com.symbol.datawedge.api.RESULT_SCANNER_LIST");
-            if (rawList == null) rawList = extras.get("RESULT_SCANNER_LIST");
 
-            if (rawList instanceof ArrayList) {
-                ArrayList<?> list = (ArrayList<?>) rawList;
+            if (rawScannerData instanceof ArrayList) {
+                ArrayList<?> list = (ArrayList<?>) rawScannerData;
+                Log.d(TAG, "RESULT_ENUMERATE_SCANNERS returned " + list.size() + " scanners:");
+
                 for (int i = 0; i < list.size(); i++) {
                     Object item = list.get(i);
                     if (item instanceof Bundle) {
                         Bundle b = (Bundle) item;
-                        String name = b.getString("SCANNER_NAME", "");
-                        String id = b.getString("SCANNER_IDENTIFIER", "");
-                        int index = b.getInt("SCANNER_INDEX", -1);
-                        boolean connected = b.getBoolean("SCANNER_CONNECTION_STATE", false);
-                        String entry = (name.isEmpty() ? id : name) + " (id=" + id + ", idx=" + index + ", connected=" + connected + ")";
-                        detectedScanners.add(entry);
-                        Log.d(TAG, "Scanner #" + i + " [Bundle]: " + entry);
+                        Log.d(TAG, "Scanner #" + i + " Bundle keys: " + b.keySet());
+
+                        String name = "";
+                        String id = "";
+                        int index = -1;
+                        boolean connected = false;
+
+                        for (String bk : b.keySet()) {
+                            Object bv = b.get(bk);
+                            Log.d(TAG, "  Scanner #" + i + " [" + bk + "] = " + bv);
+                            String bStr = String.valueOf(bv);
+
+                            if ("SCANNER_NAME".equalsIgnoreCase(bk)) name = bStr;
+                            if ("SCANNER_IDENTIFIER".equalsIgnoreCase(bk)) id = bStr;
+                            if ("SCANNER_INDEX".equalsIgnoreCase(bk) && bv instanceof Number) index = ((Number) bv).intValue();
+                            if ("SCANNER_CONNECTION_STATE".equalsIgnoreCase(bk) && bv instanceof Boolean) connected = (Boolean) bv;
+
+                            // Inspect every attribute of each scanner bundle for AC670 identification
+                            if (bStr.toUpperCase(Locale.US).contains("AC670")) {
+                                isAC670Present = true;
+                                detectedScannerModel = bStr;
+                            }
+                        }
+
+                        String summary = (name.isEmpty() ? id : name) + " (id=" + id + ", idx=" + index + ", connected=" + connected + ")";
+                        detectedScanners.add(summary);
 
                         if (name.toUpperCase(Locale.US).contains("AC670") || id.toUpperCase(Locale.US).contains("AC670")) {
                             isAC670Present = true;
@@ -780,8 +816,8 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }
                 }
-            } else if (rawList instanceof String[]) {
-                String[] arr = (String[]) rawList;
+            } else if (rawScannerData instanceof String[]) {
+                String[] arr = (String[]) rawScannerData;
                 for (int i = 0; i < arr.length; i++) {
                     String name = arr[i];
                     detectedScanners.add(name);
@@ -791,19 +827,18 @@ public class MainActivity extends AppCompatActivity {
                         detectedScannerModel = name;
                     }
                 }
-            } else if (rawList instanceof Parcelable[]) {
-                Parcelable[] arr = (Parcelable[]) rawList;
+            } else if (rawScannerData instanceof Parcelable[]) {
+                Parcelable[] arr = (Parcelable[]) rawScannerData;
                 for (int i = 0; i < arr.length; i++) {
                     if (arr[i] instanceof Bundle) {
                         Bundle b = (Bundle) arr[i];
-                        String name = b.getString("SCANNER_NAME", "");
-                        String id = b.getString("SCANNER_IDENTIFIER", "");
-                        String entry = name.isEmpty() ? id : name;
-                        detectedScanners.add(entry);
-                        Log.d(TAG, "Scanner #" + i + " [ParcelableBundle]: " + entry);
-                        if (entry.toUpperCase(Locale.US).contains("AC670")) {
-                            isAC670Present = true;
-                            detectedScannerModel = entry;
+                        for (String bk : b.keySet()) {
+                            Object bv = b.get(bk);
+                            Log.d(TAG, "Scanner #" + i + " [ParcelableBundle] [" + bk + "] = " + bv);
+                            if (String.valueOf(bv).toUpperCase(Locale.US).contains("AC670")) {
+                                isAC670Present = true;
+                                detectedScannerModel = String.valueOf(bv);
+                            }
                         }
                     }
                 }
@@ -1129,5 +1164,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
-
