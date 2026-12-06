@@ -21,7 +21,6 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Parcelable;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
@@ -47,14 +46,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -67,7 +62,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String DW_ACTION = "com.symbol.datawedge.api.ACTION";
     private static final String DW_PACKAGE = "com.symbol.datawedge";
     private static final String DW_RESULT_ACTION = "com.symbol.datawedge.api.RESULT_ACTION";
-    private static final String DW_ENUMERATED_SCANNER_LIST_ACTION = "com.symbol.datawedge.api.ACTION_ENUMERATEDSCANNERLIST";
     private static final String DW_SWITCH_PROFILE = "com.symbol.datawedge.api.SWITCH_TO_PROFILE";
     private static final String INTENT_ACTION = "com.zebra.baggagedemo.ACTION";
 
@@ -85,11 +79,10 @@ public class MainActivity extends AppCompatActivity {
     private Bitmap lastCapturedBitmap = null;
     private String lastDecodedBarcode = "UNKNOWN_TAG";
 
-    // Hardware & Capability State
-    private boolean isAC670Verified = false;
-    private String detectedScanEngineModel = "Unknown";
+    // Hardware & Verification State
+    private boolean isAC670Present = false;
+    private String detectedScannerModel = "Unknown";
     private boolean isReceiverRegistered = false;
-    private Object emdkManagerInstance = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -119,8 +112,8 @@ public class MainActivity extends AppCompatActivity {
         // Register scan and result receiver early in onCreate so responses are never missed
         registerScanReceiverSafely();
 
-        // Step 1: Use Zebra EMDK BarcodeManager to strictly identify exact scanner engine (e.g., AC670 vs SE4710)
-        verifyScanEngineViaEMDK();
+        // Step 1: Strictly verify physical presence of AC670 scan engine via ro.vendor.zebra.scanner.model
+        verifyHardwareAndScanEngine();
 
         // Step 2: Create or update DataWedge profile
         createProfile();
@@ -227,148 +220,94 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Uses Zebra EMDK for Android (via platform reflection) to inspect the exact physical
-     * scan engine model (e.g. AC670, SE4710, SE5500, SR500, etc.).
-     * 
-     * This avoids compile-time JAR dependencies while querying Zebra's official BarcodeManager API:
-     * BarcodeManager -> getSupportedDevicesInfo() -> getScannerInfo().getModelNumber()
+     * Strictly verifies if the host device contains the physical Zebra AC670 color scan engine.
+     * Uses Zebra's hardware vendor property `ro.vendor.zebra.scanner.model`.
      */
-    private void verifyScanEngineViaEMDK() {
-        Log.d(TAG, "Checking hardware scan engine via Zebra EMDK BarcodeManager...");
+    private void verifyHardwareAndScanEngine() {
+        Log.d(TAG, "Checking hardware scan engine...");
 
-        try {
-            Class<?> emdkManagerClass = Class.forName("com.symbol.emdk.EMDKManager");
-            Class<?> emdkListenerClass = Class.forName("com.symbol.emdk.EMDKManager$EMDKListener");
+        // Query the official Zebra scanner model vendor property
+        String scannerModelProp = getSystemProperty("ro.vendor.zebra.scanner.model");
+        Log.d(TAG, "Hardware property [ro.vendor.zebra.scanner.model] = " + scannerModelProp);
 
-            InvocationHandler listenerHandler = (proxy, method, args) -> {
-                String methodName = method.getName();
-                if ("onOpened".equals(methodName) && args.length > 0) {
-                    emdkManagerInstance = args[0];
-                    Log.d(TAG, "EMDK Manager acquired successfully");
-                    processEmdkBarcodeManager(emdkManagerInstance);
-                } else if ("onClosed".equals(methodName)) {
-                    Log.d(TAG, "EMDK Manager closed");
-                    emdkManagerInstance = null;
-                }
-                return null;
-            };
-
-            Object listenerProxy = Proxy.newProxyInstance(
-                    emdkListenerClass.getClassLoader(),
-                    new Class<?>[]{emdkListenerClass},
-                    listenerHandler);
-
-            Method getEMDKManagerMethod = emdkManagerClass.getMethod("getEMDKManager", Context.class, emdkListenerClass);
-            getEMDKManagerMethod.invoke(null, getApplicationContext(), listenerProxy);
-
-        } catch (ClassNotFoundException cnf) {
-            Log.w(TAG, "com.symbol.emdk not present on this device platform: " + cnf.getMessage());
-            detectedScanEngineModel = "Non-Zebra Android / EMDK Missing";
-            showHardwareIncompatibleDialog();
-        } catch (Exception ex) {
-            Log.e(TAG, "Error initializing EMDK scanner verification", ex);
+        if (scannerModelProp != null && !scannerModelProp.trim().isEmpty()) {
+            detectedScannerModel = scannerModelProp.trim();
         }
-    }
 
-    /**
-     * Executes the BarcodeManager query on the active EMDKManager instance:
-     * List<ScannerInfo> deviceList = barcodeManager.getSupportedDevicesInfo();
-     * for (ScannerInfo info : deviceList) {
-     *     if (info.isDefaultScanner()) {
-     *         Scanner scanner = barcodeManager.getDevice(info);
-     *         scanner.enable();
-     *         ScannerInfo activeInfo = scanner.getScannerInfo();
-     *         String engineModel = activeInfo.getModelNumber(); // e.g., SR500, AC670, SE4710
-     *         scanner.disable();
-     *     }
-     * }
-     */
-    private void processEmdkBarcodeManager(Object emdkManager) {
-        try {
-            Class<?> featureTypeClass = Class.forName("com.symbol.emdk.EMDKManager$FEATURE_TYPE");
-            Object barcodeFeature = Enum.valueOf((Class<Enum>) featureTypeClass, "BARCODE");
-
-            Method getInstanceMethod = emdkManager.getClass().getMethod("getInstance", featureTypeClass);
-            Object barcodeManager = getInstanceMethod.invoke(emdkManager, barcodeFeature);
-
-            if (barcodeManager == null) {
-                Log.w(TAG, "EMDK BarcodeManager instance is null");
-                return;
-            }
-
-            Method getSupportedDevicesInfoMethod = barcodeManager.getClass().getMethod("getSupportedDevicesInfo");
-            List<?> deviceList = (List<?>) getSupportedDevicesInfoMethod.invoke(barcodeManager);
-
-            if (deviceList == null || deviceList.isEmpty()) {
-                Log.w(TAG, "EMDK deviceList is empty");
-                return;
-            }
-
-            for (Object info : deviceList) {
-                Method isDefaultScannerMethod = info.getClass().getMethod("isDefaultScanner");
-                boolean isDefault = (Boolean) isDefaultScannerMethod.invoke(info);
-
-                if (isDefault) {
-                    Method getDeviceMethod = barcodeManager.getClass().getMethod("getDevice", info.getClass());
-                    Object scanner = getDeviceMethod.invoke(barcodeManager, info);
-
-                    if (scanner != null) {
-                        try {
-                            Method enableMethod = scanner.getClass().getMethod("enable");
-                            enableMethod.invoke(scanner);
-
-                            Method getScannerInfoMethod = scanner.getClass().getMethod("getScannerInfo");
-                            Object activeInfo = getScannerInfoMethod.invoke(scanner);
-
-                            Method getModelNumberMethod = activeInfo.getClass().getMethod("getModelNumber");
-                            String engineModel = (String) getModelNumberMethod.invoke(activeInfo);
-
-                            Method getFriendlyNameMethod = activeInfo.getClass().getMethod("getFriendlyName");
-                            String friendlyName = (String) getFriendlyNameMethod.invoke(activeInfo);
-
-                            Log.d(TAG, "EMDK Default Scanner Model: [" + engineModel + "], Friendly Name: [" + friendlyName + "]");
-
-                            if (engineModel != null && !engineModel.trim().isEmpty()) {
-                                detectedScanEngineModel = engineModel.trim();
-                            } else if (friendlyName != null) {
-                                detectedScanEngineModel = friendlyName.trim();
-                            }
-
-                            if (detectedScanEngineModel.toUpperCase(Locale.US).contains("AC670")) {
-                                isAC670Verified = true;
-                                Log.d(TAG, "Confirmed AC670 color scan engine present! Proceeding.");
-                                runOnUiThread(() -> tvHardwareWarningBanner.setVisibility(View.GONE));
-                            } else {
-                                Log.e(TAG, "Non-AC670 scan engine detected: " + detectedScanEngineModel);
-                                runOnUiThread(this::showHardwareIncompatibleDialog);
-                            }
-
-                        } finally {
-                            try {
-                                Method disableMethod = scanner.getClass().getMethod("disable");
-                                disableMethod.invoke(scanner);
-                            } catch (Exception ignored) {}
-                        }
-                    }
+        // Secondary fallback property candidates
+        if ("Unknown".equals(detectedScannerModel) || detectedScannerModel.isEmpty()) {
+            String[] fallbackProps = new String[]{
+                    "ro.vendor.symbol.scanner",
+                    "ro.symbol.scanner",
+                    "ro.device.scanner"
+            };
+            for (String prop : fallbackProps) {
+                String val = getSystemProperty(prop);
+                if (val != null && !val.trim().isEmpty()) {
+                    Log.d(TAG, "Fallback property [" + prop + "] = " + val);
+                    detectedScannerModel = val.trim();
                     break;
                 }
             }
+        }
 
-        } catch (Exception ex) {
-            Log.e(TAG, "Failed inspecting scanner via EMDK BarcodeManager", ex);
+        // Evaluate whether the AC670 color scan engine is confirmed
+        if (detectedScannerModel.toUpperCase(Locale.US).contains("AC670")) {
+            isAC670Present = true;
+            Log.d(TAG, "Verified AC670 scan engine present (" + detectedScannerModel + "). Proceeding.");
+            tvHardwareWarningBanner.setVisibility(View.GONE);
+        } else {
+            Log.e(TAG, "Non-AC670 scan engine detected! Found: " + detectedScannerModel + " (Model: " + Build.MODEL + ")");
+            isAC670Present = false;
+            showHardwareIncompatibleDialog();
         }
     }
 
     /**
-     * Displays a blocking error dialog when the device or DataWedge version lacks AC670 / Scan and Snap support.
+     * Reads Android system property via /system/bin/getprop and reflection.
+     */
+    private String getSystemProperty(String key) {
+        Log.d(TAG, "Querying system property: " + key);
+
+        // Exec attempt via /system/bin/getprop
+        try {
+            Process process = Runtime.getRuntime().exec(new String[]{"/system/bin/getprop", key});
+            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            String line = reader.readLine();
+            reader.close();
+            process.destroy();
+            if (line != null && !line.trim().isEmpty()) {
+                return line.trim();
+            }
+        } catch (Exception ex) {
+            Log.d(TAG, "getprop exec failed for " + key + ": " + ex.getMessage());
+        }
+
+        // Fallback: Reflection on android.os.SystemProperties
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            Method get = c.getMethod("get", String.class, String.class);
+            String val = (String) get.invoke(c, key, "");
+            if (val != null && !val.trim().isEmpty()) {
+                return val.trim();
+            }
+        } catch (Exception ex) {
+            Log.d(TAG, "SystemProperties reflection exception for " + key + ": " + ex.getMessage());
+        }
+
+        return "";
+    }
+
+    /**
+     * Displays a blocking error dialog when the device lacks the AC670 scan engine.
      * The app cannot function without the color scan engine, so only the Exit Application option is provided.
      */
     private void showHardwareIncompatibleDialog() {
         tvHardwareWarningBanner.setVisibility(View.VISIBLE);
-        tvHardwareWarningBanner.setText(getString(R.string.hw_warning_banner) + " (" + detectedScanEngineModel + ")");
+        tvHardwareWarningBanner.setText(getString(R.string.hw_warning_banner) + " (" + detectedScannerModel + ")");
 
         String message = String.format(Locale.US, getString(R.string.hw_warning_message),
-                Build.MANUFACTURER + " " + Build.MODEL, detectedScanEngineModel);
+                Build.MANUFACTURER + " " + Build.MODEL, detectedScannerModel);
 
         new AlertDialog.Builder(this)
                 .setTitle(R.string.hw_warning_title)
@@ -384,7 +323,6 @@ public class MainActivity extends AppCompatActivity {
             IntentFilter filter = new IntentFilter();
             filter.addAction(INTENT_ACTION);
             filter.addAction(DW_RESULT_ACTION);
-            filter.addAction(DW_ENUMERATED_SCANNER_LIST_ACTION);
             filter.addCategory(Intent.CATEGORY_DEFAULT);
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -393,7 +331,7 @@ public class MainActivity extends AppCompatActivity {
                 registerReceiver(scanReceiver, filter);
             }
             isReceiverRegistered = true;
-            Log.d(TAG, "scanReceiver registered for DATA, RESULT_ACTION, and ENUMERATED_SCANNER_LIST");
+            Log.d(TAG, "scanReceiver registered for DATA and RESULT_ACTION");
         }
     }
 
@@ -425,13 +363,6 @@ public class MainActivity extends AppCompatActivity {
             try {
                 unregisterReceiver(scanReceiver);
                 isReceiverRegistered = false;
-            } catch (Exception ignored) {}
-        }
-        if (emdkManagerInstance != null) {
-            try {
-                Method releaseMethod = emdkManagerInstance.getClass().getMethod("release");
-                releaseMethod.invoke(emdkManagerInstance);
-                emdkManagerInstance = null;
             } catch (Exception ignored) {}
         }
     }
@@ -717,7 +648,7 @@ public class MainActivity extends AppCompatActivity {
             String action = intent.getAction();
             Log.d(TAG, "Broadcast received: action=" + action);
 
-            if (DW_RESULT_ACTION.equals(action) || DW_ENUMERATED_SCANNER_LIST_ACTION.equals(action)) {
+            if (DW_RESULT_ACTION.equals(action)) {
                 handleDataWedgeResult(intent);
             } else if (INTENT_ACTION.equals(action)) {
                 handleDataWedgeIntent(intent);
@@ -1050,4 +981,5 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
