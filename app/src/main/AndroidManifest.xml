@@ -9,16 +9,18 @@
     <uses-permission android:name="com.symbol.datawedge.permission.contentprovider" />
 
     <!-- 
-      REQUIRED: Grants permission to query Zebra's OEMinfo / DataLake ContentProvider
-      (content://oem_info/device/scanner_model) to verify the physical AC670 scanner hardware.
+      REQUIRED: Grants permission to query Zebra's OEMinfo Content Provider
+      (content://oem_info/oeminfo) for system properties like ro.vendor.zebra.scanner.model.
     -->
+    <uses-permission android:name="com.symbol.oeminfo.permission.PROVIDER_READ" />
     <uses-permission android:name="com.zebra.provider.READ" />
 
     <!-- 
-      Allows Android 11+ package visibility to query the DataWedge and OEMinfo packages/authorities
+      Allows Android 11+ package visibility to query DataWedge and OEMinfo packages/authorities
     -->
     <queries>
         <package android:name="com.symbol.datawedge" />
+        <package android:name="com.symbol.oeminfo" />
         <package android:name="com.zebra.oeminfo" />
         <provider android:authorities="oem_info" />
     </queries>
@@ -30,13 +32,6 @@
         android:roundIcon="@drawable/ic_luggage"
         android:supportsRtl="true"
         android:theme="@style/Theme.BaggageDemo">
-
-        <!-- 
-          Declares Zebra EMDK platform library support without hard compile dependencies.
-          Allows runtime access to BarcodeManager and ScannerInfo.getModelNumber() on all Zebra devices.
-        -->
-        <uses-library android:name="com.symbol.emdk" android:required="false" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -48,4 +43,3 @@
         </activity>
     </application>
 </manifest>
-
