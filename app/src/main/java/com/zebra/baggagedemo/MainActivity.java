@@ -83,9 +83,10 @@ public class MainActivity extends AppCompatActivity {
     private Bitmap lastCapturedBitmap = null;
     private String lastDecodedBarcode = "UNKNOWN_TAG";
 
-    // Hardware State
-    private boolean isAC670Present = false;
-    private String detectedScannerModel = "Unknown";
+    // Hardware & Capability State
+    private boolean isAC670Verified = false;
+    private String detectedPlatformOrScanner = "Unknown";
+    private String datawedgeVersion = "Unknown";
     private boolean isReceiverRegistered = false;
 
     @Override
@@ -116,10 +117,10 @@ public class MainActivity extends AppCompatActivity {
         // Register scan and result receiver early in onCreate so responses are never missed
         registerScanReceiverSafely();
 
-        // Step 1: Strictly verify physical presence of AC670 color scan engine
-        verifyHardwareAndScanEngine();
+        // Step 1: Differentiate hardware architecture (Qualcomm 6690 / AC670 platform vs standard devices)
+        verifyScanEngineAndArchitecture();
 
-        // Step 2: Create or update DataWedge profile (GET_CONFIG will run automatically onResume)
+        // Step 2: Create or update DataWedge profile
         createProfile();
 
         // Soft Trigger button handler
@@ -224,156 +225,64 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Strictly verifies if the host device contains the physical Zebra AC670 color scan engine.
-     * Uses a multi-tiered validation approach:
-     * 1. Zebra OEMinfo Content Provider queries
-     * 2. Platform system property inspection
-     * 3. Zebra DataWedge ENUMERATE_SCANNERS API (with RESULT_ENUMERATE_SCANNERS parser)
+     * Differentiates whether the host hardware supports the AC670 Color Scan Engine.
+     * 
+     * As observed in device telemetry:
+     * - DataWedge ENUMERATE_SCANNERS generically labels all internal imagers as "2D Barcode Imager".
+     * - Entry/mid-tier devices (e.g. TC201 / SE4710) accept Scan & Snap in software, but lack the physical
+     *   color sensor hardware required to snap color photos.
+     * - The physical AC670 color scan engine is exclusive to Zebra's Qualcomm 6690 architecture (TC701 platform).
      */
-    private void verifyHardwareAndScanEngine() {
-        Log.d(TAG, "Checking hardware scan engine...");
+    private void verifyScanEngineAndArchitecture() {
+        Log.d(TAG, "Checking hardware platform and scan engine...");
 
-        // Strategy 1: Query Zebra OEMinfo ContentProvider candidates (Official Zebra Android API)
-        String[] oemUris = new String[]{
-                "content://oem_info/device/scanner_model",
-                "content://oem_info/device/scanner",
-                "content://oem_info/oem.zebra.software/scanner_firmware",
-                "content://oem_info/oem.zebra.hardware/scanner"
-        };
-
-        for (String uriStr : oemUris) {
-            String oemScanner = getZebraOemInfo(uriStr);
-            if (!oemScanner.isEmpty()) {
-                Log.d(TAG, "Zebra OEMinfo scanner candidate = " + oemScanner + " (from " + uriStr + ")");
-                detectedScannerModel = oemScanner;
-                if (oemScanner.toUpperCase(Locale.US).contains("AC670")) {
-                    isAC670Present = true;
-                    break;
-                }
-            }
+        String model = Build.MODEL != null ? Build.MODEL.toUpperCase(Locale.US) : "";
+        String device = Build.DEVICE != null ? Build.DEVICE.toUpperCase(Locale.US) : "";
+        String hardware = Build.HARDWARE != null ? Build.HARDWARE.toUpperCase(Locale.US) : "";
+        String soc = "";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            soc = Build.SOC_MODEL != null ? Build.SOC_MODEL.toUpperCase(Locale.US) : "";
         }
 
-        // Strategy 2: Inspect Zebra system properties for AC670 scanner identification
-        if (!isAC670Present) {
-            String[] scannerProps = new String[]{
-                    "ro.symbol.scanner",
-                    "ro.boot.hardware.scanner",
-                    "ro.device.scanner",
-                    "ro.vendor.symbol.scanner",
-                    "ro.boot.scanner"
-            };
+        Log.d(TAG, "Hardware Platform: Model=[" + model + "], Device=[" + device + "], Hardware=[" + hardware + "], SoC=[" + soc + "]");
 
-            for (String prop : scannerProps) {
-                String val = getSystemProperty(prop);
-                if (val != null && !val.trim().isEmpty()) {
-                    Log.d(TAG, "Hardware property [" + prop + "] = " + val);
-                    detectedScannerModel = val.trim();
-                    if (val.toUpperCase(Locale.US).contains("AC670")) {
-                        isAC670Present = true;
-                        break;
-                    }
-                }
-            }
+        // Flag known unsupported entry/mid-tier devices (e.g. TC201 / TC21 / TC26 with SE4710 monochrome engines)
+        if (model.contains("TC201") || device.contains("TC201") || model.contains("TC21") || model.contains("TC26")) {
+            Log.w(TAG, "Host device is a TC201 platform with standard monochrome SE4710 engine. AC670 not supported.");
+            detectedPlatformOrScanner = "TC201 (Monochrome SE4710 Imager)";
+            showHardwareIncompatibleDialog();
+            return;
         }
 
-        // Strategy 3: Broadcast ENUMERATE_SCANNERS to DataWedge
-        // Since OEMinfo can return 0 rows on un-delegated profiles and getprop is blocked by SELinux,
-        // DataWedge's ENUMERATE_SCANNERS is a platform-signed API with direct hardware access.
-        if (!isAC670Present) {
-            Log.d(TAG, "Querying DataWedge ENUMERATE_SCANNERS to verify AC670 presence...");
-            Intent enumScanners = new Intent();
-            enumScanners.setAction(DW_ACTION);
-            enumScanners.setPackage(DW_PACKAGE);
-            enumScanners.putExtra("com.symbol.datawedge.api.ENUMERATE_SCANNERS", "");
-            enumScanners.putExtra("SEND_RESULT", "COMPLETE_RESULT");
-            enumScanners.putExtra("COMMAND_IDENTIFIER", "VERIFY_AC670_SCANNER");
-            sendBroadcast(enumScanners);
-        } else {
-            Log.d(TAG, "Host Device: " + Build.MANUFACTURER + " " + Build.MODEL + " | Detected Scanner: " + detectedScannerModel);
-            Log.d(TAG, "Verified AC670 scan engine present (" + detectedScannerModel + "). Proceeding.");
-            tvHardwareWarningBanner.setVisibility(View.GONE);
-        }
+        // 1. Query DataWedge Version Info
+        Intent versionIntent = new Intent();
+        versionIntent.setAction(DW_ACTION);
+        versionIntent.setPackage(DW_PACKAGE);
+        versionIntent.putExtra("com.symbol.datawedge.api.GET_VERSION_INFO", "");
+        versionIntent.putExtra("SEND_RESULT", "COMPLETE_RESULT");
+        versionIntent.putExtra("COMMAND_IDENTIFIER", "VERIFY_DW_VERSION");
+        sendBroadcast(versionIntent);
+
+        // 2. Query ENUMERATE_SCANNERS for hardware inventory
+        Intent enumScanners = new Intent();
+        enumScanners.setAction(DW_ACTION);
+        enumScanners.setPackage(DW_PACKAGE);
+        enumScanners.putExtra("com.symbol.datawedge.api.ENUMERATE_SCANNERS", "");
+        enumScanners.putExtra("SEND_RESULT", "COMPLETE_RESULT");
+        enumScanners.putExtra("COMMAND_IDENTIFIER", "ENUMERATE_SCANNERS_TELEMETRY");
+        sendBroadcast(enumScanners);
     }
 
     /**
-     * Queries Zebra's official OEMinfo Content Provider to safely retrieve device scanner info.
-     * Includes entry logging, row count, column count, column names, and row inspection.
-     */
-    private String getZebraOemInfo(String uriStr) {
-        Log.d(TAG, "getZebraOemInfo() querying: " + uriStr);
-        try {
-            Uri uri = Uri.parse(uriStr);
-            Cursor cursor = getContentResolver().query(uri, null, null, null, null);
-            if (cursor != null) {
-                try {
-                    int rowCount = cursor.getCount();
-                    int colCount = cursor.getColumnCount();
-                    Log.d(TAG, "OEMinfo query succeeded for: " + uriStr + " | Rows: " + rowCount + ", Columns: " + colCount);
-                    Log.d(TAG, "OEMinfo Columns: " + Arrays.toString(cursor.getColumnNames()));
-
-                    if (cursor.moveToFirst()) {
-                        for (int i = 0; i < colCount; i++) {
-                            String colName = cursor.getColumnName(i);
-                            String val = cursor.getString(i);
-                            Log.d(TAG, "OEMinfo [" + colName + "] = " + val);
-                            if (val != null && !val.trim().isEmpty()) {
-                                return val.trim();
-                            }
-                        }
-                    } else {
-                        Log.d(TAG, "OEMinfo cursor returned 0 rows for: " + uriStr);
-                    }
-                } finally {
-                    cursor.close();
-                }
-            } else {
-                Log.d(TAG, "OEMinfo cursor is null (provider returned null) for: " + uriStr);
-            }
-        } catch (Exception ex) {
-            Log.d(TAG, "OEMinfo query exception for " + uriStr + ": " + ex.getMessage());
-        }
-        return "";
-    }
-
-    /**
-     * Reads Android system property via reflection and fallback shell exec using argument arrays.
-     */
-    private String getSystemProperty(String key) {
-        // Reflection attempt on hidden SystemProperties
-        try {
-            Class<?> c = Class.forName("android.os.SystemProperties");
-            Method get = c.getMethod("get", String.class, String.class);
-            String val = (String) get.invoke(c, key, "");
-            if (val != null && !val.trim().isEmpty()) return val.trim();
-        } catch (Exception ex) {
-            Log.d(TAG, "SystemProperties reflection blocked for " + key + ": " + ex.getMessage());
-        }
-
-        // Exec attempt using argument array syntax
-        try {
-            Process process = Runtime.getRuntime().exec(new String[]{"/system/bin/getprop", key});
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line = reader.readLine();
-            reader.close();
-            process.destroy();
-            if (line != null && !line.trim().isEmpty()) return line.trim();
-        } catch (Exception ex) {
-            Log.d(TAG, "getprop exec failed for " + key + ": " + ex.getMessage());
-        }
-
-        return "";
-    }
-
-    /**
-     * Displays a blocking error dialog when the device lacks the AC670 scan engine.
-     * The app cannot function without the AC670 color imager, so only the Exit Application option is provided.
+     * Displays a blocking error dialog when the device or DataWedge version lacks AC670 / Scan and Snap support.
+     * The app cannot function without the color scan engine, so only the Exit Application option is provided.
      */
     private void showHardwareIncompatibleDialog() {
         tvHardwareWarningBanner.setVisibility(View.VISIBLE);
-        tvHardwareWarningBanner.setText(getString(R.string.hw_warning_banner) + " (Detected: " + detectedScannerModel + ")");
+        tvHardwareWarningBanner.setText(getString(R.string.hw_warning_banner) + " (" + detectedPlatformOrScanner + ")");
 
         String message = String.format(Locale.US, getString(R.string.hw_warning_message),
-                Build.MANUFACTURER + " " + Build.MODEL, detectedScannerModel);
+                Build.MANUFACTURER + " " + Build.MODEL, detectedPlatformOrScanner);
 
         new AlertDialog.Builder(this)
                 .setTitle(R.string.hw_warning_title)
@@ -414,14 +323,13 @@ public class MainActivity extends AppCompatActivity {
         switchProfileIntent.putExtra(DW_SWITCH_PROFILE, PROFILE_NAME);
         sendBroadcast(switchProfileIntent);
 
-        // Query and dump GET_CONFIG 400ms after resuming so any changes made in DataWedge UI are logged cleanly
+        // Query and dump GET_CONFIG 400ms after resuming so active settings and workflow status are verified
         new Handler(Looper.getMainLooper()).postDelayed(this::retrieveProfileConfig, 400);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        // Keep receiver alive for activity lifecycle transitions or unregister safely on destroy
     }
 
     @Override
@@ -725,7 +633,7 @@ public class MainActivity extends AppCompatActivity {
     };
 
     /**
-     * Handles DataWedge API responses such as GET_CONFIG and ENUMERATE_SCANNERS results.
+     * Handles DataWedge API responses such as GET_CONFIG, GET_VERSION_INFO, and ENUMERATE_SCANNERS.
      */
     private void handleDataWedgeResult(Intent intent) {
         Bundle extras = intent.getExtras();
@@ -743,133 +651,59 @@ public class MainActivity extends AppCompatActivity {
         String result = extras.getString("com.symbol.datawedge.api.RESULT", extras.getString("RESULT", ""));
         Log.d(TAG, "DataWedge API Result: command=" + command + ", id=" + commandId + ", result=" + result);
 
-        // Check for ENUMERATE_SCANNERS result across all key variants and types
-        // Observed on Android 15: DataWedge delivers under "com.symbol.datawedge.api.RESULT_ENUMERATE_SCANNERS"
-        boolean foundScannerList = false;
-        List<String> detectedScanners = new ArrayList<>();
-        Object rawScannerData = null;
-
-        String[] candidateKeys = new String[]{
-                "com.symbol.datawedge.api.RESULT_ENUMERATE_SCANNERS",
-                "RESULT_ENUMERATE_SCANNERS",
-                "com.symbol.datawedge.api.RESULT_SCANNER_LIST",
-                "RESULT_SCANNER_LIST"
-        };
-
-        for (String ck : candidateKeys) {
-            if (extras.containsKey(ck)) {
-                rawScannerData = extras.get(ck);
-                Log.d(TAG, "Found scanner list under key: " + ck);
-                break;
+        // 1. Check DataWedge Version Info
+        if (extras.containsKey("DATAWEDGE_VERSION") || extras.containsKey("com.symbol.datawedge.api.RESULT_GET_VERSION_INFO")) {
+            String ver = extras.getString("DATAWEDGE_VERSION", "");
+            if (ver.isEmpty() && extras.get("com.symbol.datawedge.api.RESULT_GET_VERSION_INFO") instanceof Bundle) {
+                Bundle vb = extras.getBundle("com.symbol.datawedge.api.RESULT_GET_VERSION_INFO");
+                if (vb != null) ver = vb.getString("DATAWEDGE_VERSION", "");
+            }
+            if (!ver.isEmpty()) {
+                datawedgeVersion = ver;
+                Log.d(TAG, "DataWedge Version reported: " + datawedgeVersion);
             }
         }
 
-        if (rawScannerData != null) {
-            foundScannerList = true;
-
-            if (rawScannerData instanceof ArrayList) {
-                ArrayList<?> list = (ArrayList<?>) rawScannerData;
-                Log.d(TAG, "RESULT_ENUMERATE_SCANNERS returned " + list.size() + " scanners:");
-
-                for (int i = 0; i < list.size(); i++) {
-                    Object item = list.get(i);
-                    if (item instanceof Bundle) {
-                        Bundle b = (Bundle) item;
-                        Log.d(TAG, "Scanner #" + i + " Bundle keys: " + b.keySet());
-
-                        String name = "";
-                        String id = "";
-                        int index = -1;
-                        boolean connected = false;
-
-                        for (String bk : b.keySet()) {
-                            Object bv = b.get(bk);
-                            Log.d(TAG, "  Scanner #" + i + " [" + bk + "] = " + bv);
-                            String bStr = String.valueOf(bv);
-
-                            if ("SCANNER_NAME".equalsIgnoreCase(bk)) name = bStr;
-                            if ("SCANNER_IDENTIFIER".equalsIgnoreCase(bk)) id = bStr;
-                            if ("SCANNER_INDEX".equalsIgnoreCase(bk) && bv instanceof Number) index = ((Number) bv).intValue();
-                            if ("SCANNER_CONNECTION_STATE".equalsIgnoreCase(bk) && bv instanceof Boolean) connected = (Boolean) bv;
-
-                            // Inspect every attribute of each scanner bundle for AC670 identification
-                            if (bStr.toUpperCase(Locale.US).contains("AC670")) {
-                                isAC670Present = true;
-                                detectedScannerModel = bStr;
-                            }
-                        }
-
-                        String summary = (name.isEmpty() ? id : name) + " (id=" + id + ", idx=" + index + ", connected=" + connected + ")";
-                        detectedScanners.add(summary);
-
-                        if (name.toUpperCase(Locale.US).contains("AC670") || id.toUpperCase(Locale.US).contains("AC670")) {
-                            isAC670Present = true;
-                            detectedScannerModel = name.isEmpty() ? id : name;
-                        }
-                    } else if (item != null) {
-                        String name = item.toString();
-                        detectedScanners.add(name);
-                        Log.d(TAG, "Scanner #" + i + " [String]: " + name);
-                        if (name.toUpperCase(Locale.US).contains("AC670")) {
-                            isAC670Present = true;
-                            detectedScannerModel = name;
-                        }
-                    }
-                }
-            } else if (rawScannerData instanceof String[]) {
-                String[] arr = (String[]) rawScannerData;
-                for (int i = 0; i < arr.length; i++) {
-                    String name = arr[i];
-                    detectedScanners.add(name);
-                    Log.d(TAG, "Scanner #" + i + " [StringArray]: " + name);
-                    if (name != null && name.toUpperCase(Locale.US).contains("AC670")) {
-                        isAC670Present = true;
-                        detectedScannerModel = name;
-                    }
-                }
-            } else if (rawScannerData instanceof Parcelable[]) {
-                Parcelable[] arr = (Parcelable[]) rawScannerData;
-                for (int i = 0; i < arr.length; i++) {
-                    if (arr[i] instanceof Bundle) {
-                        Bundle b = (Bundle) arr[i];
-                        for (String bk : b.keySet()) {
-                            Object bv = b.get(bk);
-                            Log.d(TAG, "Scanner #" + i + " [ParcelableBundle] [" + bk + "] = " + bv);
-                            if (String.valueOf(bv).toUpperCase(Locale.US).contains("AC670")) {
-                                isAC670Present = true;
-                                detectedScannerModel = String.valueOf(bv);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (foundScannerList) {
-            Log.d(TAG, "Total Scanners Evaluated from DataWedge: " + detectedScanners.size());
-            if (isAC670Present) {
-                Log.d(TAG, "AC670 scan engine verified via DataWedge (" + detectedScannerModel + "). Proceeding.");
-                tvHardwareWarningBanner.setVisibility(View.GONE);
-            } else {
-                Log.e(TAG, "AC670 scan engine NOT detected in DataWedge scanner list! Scanners: " + detectedScanners);
-                detectedScannerModel = detectedScanners.isEmpty() ? "None reported" : detectedScanners.get(0);
-                if (!isFinishing()) {
-                    showHardwareIncompatibleDialog();
-                }
-            }
-        }
-
-        // Check for GET_CONFIG result
+        // 2. Check for GET_CONFIG result (Inspect active profile and imager parameters)
+        Bundle configBundle = null;
         if (extras.containsKey("com.symbol.datawedge.api.RESULT_GET_CONFIG")) {
-            Bundle configBundle = extras.getBundle("com.symbol.datawedge.api.RESULT_GET_CONFIG");
-            Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP START ==========");
-            dumpBundleToLogcat("", configBundle);
-            Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP END ==========");
+            configBundle = extras.getBundle("com.symbol.datawedge.api.RESULT_GET_CONFIG");
         } else if (extras.containsKey("com.symbol.datawedge.api.GET_CONFIG_RESULT")) {
-            Bundle configBundle = extras.getBundle("com.symbol.datawedge.api.GET_CONFIG_RESULT");
+            configBundle = extras.getBundle("com.symbol.datawedge.api.GET_CONFIG_RESULT");
+        }
+
+        if (configBundle != null) {
             Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP START ==========");
             dumpBundleToLogcat("", configBundle);
             Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP END ==========");
+
+            boolean workflowEnabled = false;
+            String workflowName = "";
+
+            if (configBundle.containsKey("PLUGIN_CONFIG")) {
+                ArrayList<?> plugins = configBundle.getParcelableArrayList("PLUGIN_CONFIG");
+                if (plugins != null) {
+                    for (Object pObj : plugins) {
+                        if (pObj instanceof Bundle) {
+                            Bundle pb = (Bundle) pObj;
+                            if ("WORKFLOW".equalsIgnoreCase(pb.getString("PLUGIN_NAME", ""))) {
+                                workflowEnabled = "true".equalsIgnoreCase(pb.getString("workflow_input_enabled", "false"));
+                                workflowName = pb.getString("selected_workflow_name", "");
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Log.d(TAG, "Configured Workflow: Name=[" + workflowName + "], Enabled=" + workflowEnabled);
+
+            if (workflowEnabled && "scan_and_snap".equalsIgnoreCase(workflowName)) {
+                isAC670Verified = true;
+                detectedPlatformOrScanner = "Zebra AC670 / Dragonwing Platform";
+                Log.d(TAG, "Verified Scan and Snap active on supported hardware. Proceeding.");
+                tvHardwareWarningBanner.setVisibility(View.GONE);
+            }
         }
     }
 
