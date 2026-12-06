@@ -43,6 +43,8 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -64,6 +66,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String DW_RESULT_ACTION = "com.symbol.datawedge.api.RESULT_ACTION";
     private static final String DW_SWITCH_PROFILE = "com.symbol.datawedge.api.SWITCH_TO_PROFILE";
     private static final String INTENT_ACTION = "com.zebra.baggagedemo.ACTION";
+
+    // Zebra OEMinfo System Properties URI
+    private static final String OEM_INFO_URI = "content://oem_info/oeminfo";
 
     // UI Widgets
     private TextView tvHardwareWarningBanner;
@@ -112,7 +117,7 @@ public class MainActivity extends AppCompatActivity {
         // Register scan and result receiver early in onCreate so responses are never missed
         registerScanReceiverSafely();
 
-        // Step 1: Strictly verify physical presence of AC670 scan engine via ro.vendor.zebra.scanner.model
+        // Step 1: Strictly verify physical presence of AC670 scan engine via Zebra OEMinfo ContentProvider
         verifyHardwareAndScanEngine();
 
         // Step 2: Create or update DataWedge profile
@@ -221,20 +226,38 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Strictly verifies if the host device contains the physical Zebra AC670 color scan engine.
-     * Uses Zebra's hardware vendor property `ro.vendor.zebra.scanner.model`.
+     * Queries Zebra's official OEMinfo Content Provider (content://oem_info/oeminfo) for
+     * ro.vendor.zebra.scanner.model, followed by direct build.prop file parsing and property fallbacks.
      */
     private void verifyHardwareAndScanEngine() {
         Log.d(TAG, "Checking hardware scan engine...");
 
-        // Query the official Zebra scanner model vendor property
-        String scannerModelProp = getSystemProperty("ro.vendor.zebra.scanner.model");
-        Log.d(TAG, "Hardware property [ro.vendor.zebra.scanner.model] = " + scannerModelProp);
-
-        if (scannerModelProp != null && !scannerModelProp.trim().isEmpty()) {
-            detectedScannerModel = scannerModelProp.trim();
+        // 1. Primary Strategy: Zebra's official OEMinfo ContentProvider system properties table
+        String oemModel = getZebraOemInfoProperty("ro.vendor.zebra.scanner.model");
+        if (!oemModel.isEmpty()) {
+            detectedScannerModel = oemModel;
+            Log.d(TAG, "Zebra OEMinfo retrieved ro.vendor.zebra.scanner.model: " + detectedScannerModel);
         }
 
-        // Secondary fallback property candidates
+        // 2. Secondary Strategy: Direct /vendor/build.prop parsing
+        if ("Unknown".equals(detectedScannerModel) || detectedScannerModel.isEmpty()) {
+            String fileScanner = getPropFromBuildPropFiles("ro.vendor.zebra.scanner.model");
+            if (fileScanner != null && !fileScanner.trim().isEmpty()) {
+                detectedScannerModel = fileScanner.trim();
+                Log.d(TAG, "Extracted scanner model from build.prop = " + detectedScannerModel);
+            }
+        }
+
+        // 3. Tertiary Strategy: Property service fallback
+        if ("Unknown".equals(detectedScannerModel) || detectedScannerModel.isEmpty()) {
+            String scannerModelProp = getSystemProperty("ro.vendor.zebra.scanner.model");
+            Log.d(TAG, "Hardware property [ro.vendor.zebra.scanner.model] = " + scannerModelProp);
+            if (scannerModelProp != null && !scannerModelProp.trim().isEmpty()) {
+                detectedScannerModel = scannerModelProp.trim();
+            }
+        }
+
+        // 4. Quaternary Strategy: Alternate candidate properties
         if ("Unknown".equals(detectedScannerModel) || detectedScannerModel.isEmpty()) {
             String[] fallbackProps = new String[]{
                     "ro.vendor.symbol.scanner",
@@ -242,10 +265,12 @@ public class MainActivity extends AppCompatActivity {
                     "ro.device.scanner"
             };
             for (String prop : fallbackProps) {
-                String val = getSystemProperty(prop);
-                if (val != null && !val.trim().isEmpty()) {
+                String val = getZebraOemInfoProperty(prop);
+                if (val.isEmpty()) val = getPropFromBuildPropFiles(prop);
+                if (val.isEmpty()) val = getSystemProperty(prop);
+                if (!val.isEmpty()) {
                     Log.d(TAG, "Fallback property [" + prop + "] = " + val);
-                    detectedScannerModel = val.trim();
+                    detectedScannerModel = val;
                     break;
                 }
             }
@@ -264,11 +289,86 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
+     * Queries Zebra's official OEMinfo Content Provider (content://oem_info/oeminfo)
+     * using the property key as the query selection.
+     */
+    private String getZebraOemInfoProperty(String propertyKey) {
+        Log.d(TAG, "Querying Zebra OEMinfo for: " + propertyKey);
+        Cursor cursor = null;
+        try {
+            Uri uri = Uri.parse(OEM_INFO_URI);
+            cursor = getContentResolver().query(uri, null, propertyKey, null, null);
+
+            if (cursor != null && cursor.moveToFirst()) {
+                int colIdx = cursor.getColumnIndex("value");
+                if (colIdx != -1) {
+                    String val = cursor.getString(colIdx);
+                    if (val != null && !val.trim().isEmpty()) {
+                        Log.d(TAG, "OEMinfo [" + propertyKey + "] -> value = " + val.trim());
+                        return val.trim();
+                    }
+                } else {
+                    // Fallback: check all columns if column name varies
+                    for (int i = 0; i < cursor.getColumnCount(); i++) {
+                        String col = cursor.getColumnName(i);
+                        String val = cursor.getString(i);
+                        Log.d(TAG, "OEMinfo col [" + col + "] = " + val);
+                        if (val != null && !val.trim().isEmpty()) {
+                            return val.trim();
+                        }
+                    }
+                }
+            } else {
+                Log.d(TAG, "OEMinfo cursor null or empty for: " + propertyKey);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error querying OEMinfo for: " + propertyKey, e);
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Reads a property directly from Android build.prop files on disk.
+     */
+    private String getPropFromBuildPropFiles(String key) {
+        String[] propPaths = new String[]{
+                "/vendor/build.prop",
+                "/system/build.prop",
+                "/odm/etc/build.prop",
+                "/product/build.prop",
+                "/vendor/default.prop"
+        };
+
+        for (String path : propPaths) {
+            File file = new File(path);
+            if (file.exists() && file.canRead()) {
+                try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        line = line.trim();
+                        if (line.startsWith("#") || line.isEmpty()) continue;
+                        if (line.startsWith(key + "=")) {
+                            String value = line.substring(key.length() + 1).trim();
+                            Log.d(TAG, "Found property [" + key + "] in " + path + " = " + value);
+                            return value;
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.d(TAG, "Error reading " + path + ": " + e.getMessage());
+                }
+            }
+        }
+        return "";
+    }
+
+    /**
      * Reads Android system property via /system/bin/getprop and reflection.
      */
     private String getSystemProperty(String key) {
-        Log.d(TAG, "Querying system property: " + key);
-
         // Exec attempt via /system/bin/getprop
         try {
             Process process = Runtime.getRuntime().exec(new String[]{"/system/bin/getprop", key});
@@ -981,5 +1081,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
 
