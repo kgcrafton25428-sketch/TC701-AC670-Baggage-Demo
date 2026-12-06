@@ -14,7 +14,7 @@
     <string name="btn_ok">OK</string>
 
     <!-- Hardware & Workflow Compatibility Strings -->
-    <string name="hw_warning_title">Unsupported Hardware</string>
+    <string name="hw_warning_title">Unsupported Platform</string>
     <string name="hw_warning_banner">⚠️ Unsupported Device: Zebra AC670 Scan and Snap Not Available</string>
     <string name="hw_warning_message">This application uses the Scan and Snap Datawedge feature and requires:\n\n - AC670 color scan engine\n - DataWedge version 15.0.90 or later\n - Scanning Framework version 43.63.44.0 or later.\n\nDetected device: %1$s\n\nThis device does not meet the above requirements. The application will now close.</string>
     <string name="btn_exit">Exit Application</string>
