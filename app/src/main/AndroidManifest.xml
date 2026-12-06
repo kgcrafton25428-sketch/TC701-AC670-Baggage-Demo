@@ -30,6 +30,13 @@
         android:roundIcon="@drawable/ic_luggage"
         android:supportsRtl="true"
         android:theme="@style/Theme.BaggageDemo">
+
+        <!-- 
+          Declares Zebra EMDK platform library support without hard compile dependencies.
+          Allows runtime access to BarcodeManager and ScannerInfo.getModelNumber() on all Zebra devices.
+        -->
+        <uses-library android:name="com.symbol.emdk" android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -41,3 +48,4 @@
         </activity>
     </application>
 </manifest>
+
