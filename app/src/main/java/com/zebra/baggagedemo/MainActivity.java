@@ -78,7 +78,6 @@ public class MainActivity extends AppCompatActivity {
 
     // Hardware Verification State
     private boolean isAC670Present = false;
-    private String detectedScannerModel = "Unknown";
     private boolean isReceiverRegistered = false;
 
     @Override
@@ -109,7 +108,7 @@ public class MainActivity extends AppCompatActivity {
         // Register scan and result receiver early in onCreate so responses are never missed
         registerScanReceiverSafely();
 
-        // Step 1: Create or update DataWedge profile (triggers hardware evaluation via GET_CONFIG)
+        // Create or update DataWedge profile (triggers hardware evaluation via GET_CONFIG)
         createProfile();
 
         // Soft Trigger button handler
@@ -217,19 +216,16 @@ public class MainActivity extends AppCompatActivity {
      * Evaluates the DataWedge profile configuration to determine if the physical AC670
      * color scan engine is present on the device.
      * 
-     * Proven by comparing TC201 (monochrome) vs TC701 (AC670) DataWedge profile dumps:
-     * - On TC701 with AC670: WORKFLOW retains PARAM_LIST containing BarcodeDecoderModule and modules.
-     * - On TC201 (SE4710): DataWedge strips out PARAM_LIST completely because the monochrome
-     *   imager cannot bind to the Scan and Snap color hardware pipeline.
-     * - Additionally, monochrome imagers (SE4710) expose illumination_brightness = 10,
-     *   which does not exist on the AC670.
+     * Validates whether the Scan and Snap workflow is properly configured:
+     * - On supported devices (with AC670 and DataWedge 15+): WORKFLOW retains its PARAM_LIST
+     *   containing BarcodeDecoderModule and workflow modules.
+     * - On devices with a different scan engine or older DataWedge (such as TC201 with SE4710):
+     *   DataWedge strips out the PARAM_LIST because the hardware cannot bind to the color workflow.
      */
     private void evaluateDataWedgeHardwareConfig(Bundle configBundle) {
-        Log.d(TAG, "Evaluating DataWedge profile configuration for AC670 scan engine...");
+        Log.d(TAG, "Evaluating DataWedge profile configuration for Scan and Snap workflow...");
 
-        boolean hasWorkflowParamList = false;
-        boolean hasBarcodeDecoderModule = false;
-        boolean hasMonochromeBrightness = false;
+        boolean isWorkflowProperlyConfigured = false;
 
         if (configBundle.containsKey("PLUGIN_CONFIG")) {
             ArrayList<?> plugins = configBundle.getParcelableArrayList("PLUGIN_CONFIG");
@@ -239,80 +235,60 @@ public class MainActivity extends AppCompatActivity {
                         Bundle pb = (Bundle) pObj;
                         String pluginName = pb.getString("PLUGIN_NAME", "");
 
-                        // 1. Inspect WORKFLOW plugin
                         if ("WORKFLOW".equalsIgnoreCase(pluginName)) {
-                            if (pb.containsKey("PARAM_LIST")) {
-                                ArrayList<?> paramList = pb.getParcelableArrayList("PARAM_LIST");
-                                if (paramList != null && !paramList.isEmpty()) {
-                                    hasWorkflowParamList = true;
-                                    Bundle workflowItem = (Bundle) paramList.get(0);
-                                    if (workflowItem != null && workflowItem.containsKey("workflow_params")) {
-                                        ArrayList<?> modules = workflowItem.getParcelableArrayList("workflow_params");
-                                        if (modules != null) {
-                                            Log.d(TAG, "WORKFLOW PARAM_LIST present with " + modules.size() + " modules.");
-                                            for (Object mObj : modules) {
-                                                if (mObj instanceof Bundle) {
-                                                    Bundle mb = (Bundle) mObj;
-                                                    String modName = mb.getString("module", "");
-                                                    if ("BarcodeDecoderModule".equalsIgnoreCase(modName)) {
-                                                        hasBarcodeDecoderModule = true;
-                                                        Log.d(TAG, "Found active BarcodeDecoderModule in Workflow configuration.");
+                            boolean enabled = "true".equalsIgnoreCase(pb.getString("workflow_input_enabled", "false"));
+                            String workflowName = pb.getString("selected_workflow_name", "");
+
+                            if (enabled && "scan_and_snap".equalsIgnoreCase(workflowName)) {
+                                if (pb.containsKey("PARAM_LIST")) {
+                                    ArrayList<?> paramList = pb.getParcelableArrayList("PARAM_LIST");
+                                    if (paramList != null && !paramList.isEmpty()) {
+                                        Bundle workflowItem = (Bundle) paramList.get(0);
+                                        if (workflowItem != null && workflowItem.containsKey("workflow_params")) {
+                                            ArrayList<?> modules = workflowItem.getParcelableArrayList("workflow_params");
+                                            if (modules != null && !modules.isEmpty()) {
+                                                for (Object mObj : modules) {
+                                                    if (mObj instanceof Bundle) {
+                                                        Bundle mb = (Bundle) mObj;
+                                                        if ("BarcodeDecoderModule".equalsIgnoreCase(mb.getString("module", ""))) {
+                                                            isWorkflowProperlyConfigured = true;
+                                                            break;
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            } else {
-                                Log.w(TAG, "WORKFLOW PARAM_LIST is missing! Hardware cannot bind Scan & Snap.");
                             }
-                        }
-
-                        // 2. Inspect BARCODE plugin for monochrome-specific hardware keys
-                        if ("BARCODE".equalsIgnoreCase(pluginName)) {
-                            Bundle bParams = pb.getBundle("PARAM_LIST");
-                            if (bParams != null) {
-                                if (bParams.containsKey("illumination_brightness") || bParams.containsKey("decoder_code39_big_gap_en")) {
-                                    hasMonochromeBrightness = true;
-                                    Log.d(TAG, "Detected monochrome imager parameter: illumination_brightness = " + bParams.get("illumination_brightness"));
-                                }
-                            }
+                            break;
                         }
                     }
                 }
             }
         }
 
-        // Hardware Determination Logic
-        if (hasWorkflowParamList && hasBarcodeDecoderModule && !hasMonochromeBrightness) {
+        if (isWorkflowProperlyConfigured) {
             isAC670Present = true;
-            detectedScannerModel = "Zebra AC670 (Color Imager Verified)";
-            Log.d(TAG, "Verified physical Zebra AC670 color scan engine present! Proceeding.");
+            Log.d(TAG, "Scan and Snap workflow properly configured. AC670 verified! Proceeding.");
             runOnUiThread(() -> tvHardwareWarningBanner.setVisibility(View.GONE));
         } else {
             isAC670Present = false;
-            if (hasMonochromeBrightness) {
-                detectedScannerModel = "SE4710 / Monochrome Imager";
-            } else if (!hasWorkflowParamList) {
-                detectedScannerModel = "Monochrome Imager (Workflow PARAM_LIST Rejected)";
-            } else {
-                detectedScannerModel = "Incompatible Scan Engine";
-            }
-            Log.e(TAG, "Incompatible hardware: " + detectedScannerModel + " on " + Build.MODEL);
+            Log.e(TAG, "Scan and Snap workflow NOT properly configured on this device (Different scan engine or older DataWedge).");
             runOnUiThread(this::showHardwareIncompatibleDialog);
         }
     }
 
     /**
-     * Displays a blocking error dialog when the device lacks the AC670 scan engine.
+     * Displays a blocking error dialog when the device lacks the AC670 scan engine or DataWedge support.
      * The app cannot function without the color scan engine, so only the Exit Application option is provided.
      */
     private void showHardwareIncompatibleDialog() {
         tvHardwareWarningBanner.setVisibility(View.VISIBLE);
-        tvHardwareWarningBanner.setText(getString(R.string.hw_warning_banner) + " (" + detectedScannerModel + ")");
+        tvHardwareWarningBanner.setText(R.string.hw_warning_banner);
 
         String message = String.format(Locale.US, getString(R.string.hw_warning_message),
-                Build.MANUFACTURER + " " + Build.MODEL, detectedScannerModel);
+                Build.MANUFACTURER + " " + Build.MODEL);
 
         new AlertDialog.Builder(this)
                 .setTitle(R.string.hw_warning_title)
@@ -989,6 +965,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
 
 
 
