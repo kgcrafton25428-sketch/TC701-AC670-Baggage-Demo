@@ -41,14 +41,9 @@ import com.google.android.material.button.MaterialButton;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileReader;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -67,9 +62,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String DW_SWITCH_PROFILE = "com.symbol.datawedge.api.SWITCH_TO_PROFILE";
     private static final String INTENT_ACTION = "com.zebra.baggagedemo.ACTION";
 
-    // Zebra OEMinfo System Properties URI
-    private static final String OEM_INFO_URI = "content://oem_info/oeminfo";
-
     // UI Widgets
     private TextView tvHardwareWarningBanner;
     private TextView tvInstructions;
@@ -84,7 +76,7 @@ public class MainActivity extends AppCompatActivity {
     private Bitmap lastCapturedBitmap = null;
     private String lastDecodedBarcode = "UNKNOWN_TAG";
 
-    // Hardware & Verification State
+    // Hardware Verification State
     private boolean isAC670Present = false;
     private String detectedScannerModel = "Unknown";
     private boolean isReceiverRegistered = false;
@@ -117,10 +109,7 @@ public class MainActivity extends AppCompatActivity {
         // Register scan and result receiver early in onCreate so responses are never missed
         registerScanReceiverSafely();
 
-        // Step 1: Strictly verify physical presence of AC670 scan engine via Zebra OEMinfo ContentProvider
-        verifyHardwareAndScanEngine();
-
-        // Step 2: Create or update DataWedge profile
+        // Step 1: Create or update DataWedge profile (triggers hardware evaluation via GET_CONFIG)
         createProfile();
 
         // Soft Trigger button handler
@@ -225,177 +214,93 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Strictly verifies if the host device contains the physical Zebra AC670 color scan engine.
-     * Queries Zebra's official OEMinfo Content Provider (content://oem_info/oeminfo) for
-     * ro.vendor.zebra.scanner.model, followed by direct build.prop file parsing and property fallbacks.
+     * Evaluates the DataWedge profile configuration to determine if the physical AC670
+     * color scan engine is present on the device.
+     * 
+     * Proven by comparing TC201 (monochrome) vs TC701 (AC670) DataWedge profile dumps:
+     * - On TC701 with AC670: WORKFLOW retains PARAM_LIST containing BarcodeDecoderModule and modules.
+     * - On TC201 (SE4710): DataWedge strips out PARAM_LIST completely because the monochrome
+     *   imager cannot bind to the Scan and Snap color hardware pipeline.
+     * - Additionally, monochrome imagers (SE4710) expose illumination_brightness = 10,
+     *   which does not exist on the AC670.
      */
-    private void verifyHardwareAndScanEngine() {
-        Log.d(TAG, "Checking hardware scan engine...");
+    private void evaluateDataWedgeHardwareConfig(Bundle configBundle) {
+        Log.d(TAG, "Evaluating DataWedge profile configuration for AC670 scan engine...");
 
-        // 1. Primary Strategy: Zebra's official OEMinfo ContentProvider system properties table
-        String oemModel = getZebraOemInfoProperty("ro.vendor.zebra.scanner.model");
-        if (!oemModel.isEmpty()) {
-            detectedScannerModel = oemModel;
-            Log.d(TAG, "Zebra OEMinfo retrieved ro.vendor.zebra.scanner.model: " + detectedScannerModel);
-        }
+        boolean hasWorkflowParamList = false;
+        boolean hasBarcodeDecoderModule = false;
+        boolean hasMonochromeBrightness = false;
 
-        // 2. Secondary Strategy: Direct /vendor/build.prop parsing
-        if ("Unknown".equals(detectedScannerModel) || detectedScannerModel.isEmpty()) {
-            String fileScanner = getPropFromBuildPropFiles("ro.vendor.zebra.scanner.model");
-            if (fileScanner != null && !fileScanner.trim().isEmpty()) {
-                detectedScannerModel = fileScanner.trim();
-                Log.d(TAG, "Extracted scanner model from build.prop = " + detectedScannerModel);
-            }
-        }
+        if (configBundle.containsKey("PLUGIN_CONFIG")) {
+            ArrayList<?> plugins = configBundle.getParcelableArrayList("PLUGIN_CONFIG");
+            if (plugins != null) {
+                for (Object pObj : plugins) {
+                    if (pObj instanceof Bundle) {
+                        Bundle pb = (Bundle) pObj;
+                        String pluginName = pb.getString("PLUGIN_NAME", "");
 
-        // 3. Tertiary Strategy: Property service fallback
-        if ("Unknown".equals(detectedScannerModel) || detectedScannerModel.isEmpty()) {
-            String scannerModelProp = getSystemProperty("ro.vendor.zebra.scanner.model");
-            Log.d(TAG, "Hardware property [ro.vendor.zebra.scanner.model] = " + scannerModelProp);
-            if (scannerModelProp != null && !scannerModelProp.trim().isEmpty()) {
-                detectedScannerModel = scannerModelProp.trim();
-            }
-        }
+                        // 1. Inspect WORKFLOW plugin
+                        if ("WORKFLOW".equalsIgnoreCase(pluginName)) {
+                            if (pb.containsKey("PARAM_LIST")) {
+                                ArrayList<?> paramList = pb.getParcelableArrayList("PARAM_LIST");
+                                if (paramList != null && !paramList.isEmpty()) {
+                                    hasWorkflowParamList = true;
+                                    Bundle workflowItem = (Bundle) paramList.get(0);
+                                    if (workflowItem != null && workflowItem.containsKey("workflow_params")) {
+                                        ArrayList<?> modules = workflowItem.getParcelableArrayList("workflow_params");
+                                        if (modules != null) {
+                                            Log.d(TAG, "WORKFLOW PARAM_LIST present with " + modules.size() + " modules.");
+                                            for (Object mObj : modules) {
+                                                if (mObj instanceof Bundle) {
+                                                    Bundle mb = (Bundle) mObj;
+                                                    String modName = mb.getString("module", "");
+                                                    if ("BarcodeDecoderModule".equalsIgnoreCase(modName)) {
+                                                        hasBarcodeDecoderModule = true;
+                                                        Log.d(TAG, "Found active BarcodeDecoderModule in Workflow configuration.");
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Log.w(TAG, "WORKFLOW PARAM_LIST is missing! Hardware cannot bind Scan & Snap.");
+                            }
+                        }
 
-        // 4. Quaternary Strategy: Alternate candidate properties
-        if ("Unknown".equals(detectedScannerModel) || detectedScannerModel.isEmpty()) {
-            String[] fallbackProps = new String[]{
-                    "ro.vendor.symbol.scanner",
-                    "ro.symbol.scanner",
-                    "ro.device.scanner"
-            };
-            for (String prop : fallbackProps) {
-                String val = getZebraOemInfoProperty(prop);
-                if (val.isEmpty()) val = getPropFromBuildPropFiles(prop);
-                if (val.isEmpty()) val = getSystemProperty(prop);
-                if (!val.isEmpty()) {
-                    Log.d(TAG, "Fallback property [" + prop + "] = " + val);
-                    detectedScannerModel = val;
-                    break;
+                        // 2. Inspect BARCODE plugin for monochrome-specific hardware keys
+                        if ("BARCODE".equalsIgnoreCase(pluginName)) {
+                            Bundle bParams = pb.getBundle("PARAM_LIST");
+                            if (bParams != null) {
+                                if (bParams.containsKey("illumination_brightness") || bParams.containsKey("decoder_code39_big_gap_en")) {
+                                    hasMonochromeBrightness = true;
+                                    Log.d(TAG, "Detected monochrome imager parameter: illumination_brightness = " + bParams.get("illumination_brightness"));
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Evaluate whether the AC670 color scan engine is confirmed
-        if (detectedScannerModel.toUpperCase(Locale.US).contains("AC670")) {
+        // Hardware Determination Logic
+        if (hasWorkflowParamList && hasBarcodeDecoderModule && !hasMonochromeBrightness) {
             isAC670Present = true;
-            Log.d(TAG, "Verified AC670 scan engine present (" + detectedScannerModel + "). Proceeding.");
-            tvHardwareWarningBanner.setVisibility(View.GONE);
+            detectedScannerModel = "Zebra AC670 (Color Imager Verified)";
+            Log.d(TAG, "Verified physical Zebra AC670 color scan engine present! Proceeding.");
+            runOnUiThread(() -> tvHardwareWarningBanner.setVisibility(View.GONE));
         } else {
-            Log.e(TAG, "Non-AC670 scan engine detected! Found: " + detectedScannerModel + " (Model: " + Build.MODEL + ")");
             isAC670Present = false;
-            showHardwareIncompatibleDialog();
-        }
-    }
-
-    /**
-     * Queries Zebra's official OEMinfo Content Provider (content://oem_info/oeminfo)
-     * using the property key as the query selection.
-     */
-    private String getZebraOemInfoProperty(String propertyKey) {
-        Log.d(TAG, "Querying Zebra OEMinfo for: " + propertyKey);
-        Cursor cursor = null;
-        try {
-            Uri uri = Uri.parse(OEM_INFO_URI);
-            cursor = getContentResolver().query(uri, null, propertyKey, null, null);
-
-            if (cursor != null && cursor.moveToFirst()) {
-                int colIdx = cursor.getColumnIndex("value");
-                if (colIdx != -1) {
-                    String val = cursor.getString(colIdx);
-                    if (val != null && !val.trim().isEmpty()) {
-                        Log.d(TAG, "OEMinfo [" + propertyKey + "] -> value = " + val.trim());
-                        return val.trim();
-                    }
-                } else {
-                    // Fallback: check all columns if column name varies
-                    for (int i = 0; i < cursor.getColumnCount(); i++) {
-                        String col = cursor.getColumnName(i);
-                        String val = cursor.getString(i);
-                        Log.d(TAG, "OEMinfo col [" + col + "] = " + val);
-                        if (val != null && !val.trim().isEmpty()) {
-                            return val.trim();
-                        }
-                    }
-                }
+            if (hasMonochromeBrightness) {
+                detectedScannerModel = "SE4710 / Monochrome Imager";
+            } else if (!hasWorkflowParamList) {
+                detectedScannerModel = "Monochrome Imager (Workflow PARAM_LIST Rejected)";
             } else {
-                Log.d(TAG, "OEMinfo cursor null or empty for: " + propertyKey);
+                detectedScannerModel = "Incompatible Scan Engine";
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Error querying OEMinfo for: " + propertyKey, e);
-        } finally {
-            if (cursor != null) {
-                cursor.close();
-            }
+            Log.e(TAG, "Incompatible hardware: " + detectedScannerModel + " on " + Build.MODEL);
+            runOnUiThread(this::showHardwareIncompatibleDialog);
         }
-        return "";
-    }
-
-    /**
-     * Reads a property directly from Android build.prop files on disk.
-     */
-    private String getPropFromBuildPropFiles(String key) {
-        String[] propPaths = new String[]{
-                "/vendor/build.prop",
-                "/system/build.prop",
-                "/odm/etc/build.prop",
-                "/product/build.prop",
-                "/vendor/default.prop"
-        };
-
-        for (String path : propPaths) {
-            File file = new File(path);
-            if (file.exists() && file.canRead()) {
-                try (BufferedReader br = new BufferedReader(new FileReader(file))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        line = line.trim();
-                        if (line.startsWith("#") || line.isEmpty()) continue;
-                        if (line.startsWith(key + "=")) {
-                            String value = line.substring(key.length() + 1).trim();
-                            Log.d(TAG, "Found property [" + key + "] in " + path + " = " + value);
-                            return value;
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.d(TAG, "Error reading " + path + ": " + e.getMessage());
-                }
-            }
-        }
-        return "";
-    }
-
-    /**
-     * Reads Android system property via /system/bin/getprop and reflection.
-     */
-    private String getSystemProperty(String key) {
-        // Exec attempt via /system/bin/getprop
-        try {
-            Process process = Runtime.getRuntime().exec(new String[]{"/system/bin/getprop", key});
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line = reader.readLine();
-            reader.close();
-            process.destroy();
-            if (line != null && !line.trim().isEmpty()) {
-                return line.trim();
-            }
-        } catch (Exception ex) {
-            Log.d(TAG, "getprop exec failed for " + key + ": " + ex.getMessage());
-        }
-
-        // Fallback: Reflection on android.os.SystemProperties
-        try {
-            Class<?> c = Class.forName("android.os.SystemProperties");
-            Method get = c.getMethod("get", String.class, String.class);
-            String val = (String) get.invoke(c, key, "");
-            if (val != null && !val.trim().isEmpty()) {
-                return val.trim();
-            }
-        } catch (Exception ex) {
-            Log.d(TAG, "SystemProperties reflection exception for " + key + ": " + ex.getMessage());
-        }
-
-        return "";
     }
 
     /**
@@ -787,6 +692,9 @@ public class MainActivity extends AppCompatActivity {
             Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP START ==========");
             dumpBundleToLogcat("", configBundle);
             Log.d(TAG, "========== DATAWEDGE GET_CONFIG DUMP END ==========");
+
+            // Evaluate hardware based on DataWedge profile configuration signature
+            evaluateDataWedgeHardwareConfig(configBundle);
         }
     }
 
